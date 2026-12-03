@@ -236,6 +236,20 @@ gx_write_frame (FpiDeviceGoodix51A0 *self, guint8 type,
 }
 
 
+/* Opt-in only: gx_read_frame() runs on every single frame in every capture,
+ * so this must stay a cheap cached check and never fire unless explicitly
+ * requested while chasing a transport-level mystery (e.g. A8/E4 getting no
+ * reply at all vs. getting a malformed one). */
+static gboolean
+gx_transport_diag_enabled (void)
+{
+  static int cached = -1;
+
+  if (cached < 0)
+    cached = g_strcmp0 (g_getenv ("GXFP_TRANSPORT_DIAG_QA"), "1") == 0;
+  return cached;
+}
+
 /* Reads one frame: a 4-byte header then the body. Returns the body length,
  * or -1 on failure. */
 static int
@@ -245,30 +259,66 @@ gx_read_frame (FpiDeviceGoodix51A0 *self, guint8 *out_type,
   guint8 hdr[4] = { 0 };
   struct spi_ioc_transfer xfer = { 0 };
   guint16 n;
+  gboolean diag = gx_transport_diag_enabled ();
 
-  if (self->irq_fd < 0 ||
-      gx51_wait_irq_gpio48 (self->irq_fd, 1200) < 0)
-    return -1;
+  if (self->irq_fd < 0)
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=no_irq_fd");
+      return -1;
+    }
+  if (gx51_wait_irq_gpio48 (self->irq_fd, 1200) < 0)
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=irq_never_high "
+                 "(MCU did not signal a reply within 1200 ms)");
+      return -1;
+    }
 
   xfer.rx_buf = (unsigned long) hdr;
   xfer.len = sizeof hdr;
   if (gx51_spi_message_fd (self->spi_fd, &xfer) < 0)
-    return -1;
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=spi_header_ioctl_error "
+                 "errno=%d (%s)", errno, g_strerror (errno));
+      return -1;
+    }
 
   if (hdr[0] == 0xff && hdr[1] == 0xff &&
       hdr[2] == 0xff && hdr[3] == 0xff)
-    return -1;
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=all_ff_silent "
+                 "(IRQ asserted but header is the high-Z/silent marker)");
+      return -1;
+    }
 
   if ((guint8) (hdr[0] + hdr[1] + hdr[2]) != hdr[3])
-    return -1;
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=header_checksum "
+                 "hdr=%02x:%02x:%02x:%02x", hdr[0], hdr[1], hdr[2], hdr[3]);
+      return -1;
+    }
 
   if (hdr[0] != GOODIX_PKT_PLAIN && hdr[0] != GOODIX_PKT_TLS)
-    return -1;
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=unknown_type "
+                 "type=0x%02x", hdr[0]);
+      return -1;
+    }
 
   *out_type = hdr[0];
   n = hdr[1] | (hdr[2] << 8);
   if (n == 0 || n > rx_cap)
-    return -1;
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=bad_length "
+                 "len=%u cap=%zu", n, rx_cap);
+      return -1;
+    }
 
   for (gsize off = 0; off < n; )
     {
@@ -278,10 +328,18 @@ gx_read_frame (FpiDeviceGoodix51A0 *self, guint8 *out_type,
       xfer.rx_buf = (unsigned long) (rx + off);
       xfer.len = (guint32) chunk;
       if (gx51_spi_message_fd (self->spi_fd, &xfer) < 0)
-        return -1;
+        {
+          if (diag)
+            fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-fail reason=spi_body_ioctl_error "
+                     "errno=%d (%s) off=%zu/%u", errno, g_strerror (errno), off, n);
+          return -1;
+        }
       off += chunk;
     }
 
+  if (diag)
+    fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA read-ok type=0x%02x len=%u first=0x%02x",
+             hdr[0], n, rx[0]);
   return n;
 }
 
@@ -870,16 +928,43 @@ static bool
 gx_factory_e4_sanity (FpiDeviceGoodix51A0 *self)
 {
   struct gxfp_target_packet packet;
-  guint8 rx[128], value[32];
+  guint8 rx[128] = { 0 }, value[32] = { 0 };
   uint32_t dtype = 0;
   int n = 0;
-  bool ok;
+  gboolean diag = gx_transport_diag_enabled ();
+  bool ok = false;
 
-  ok = gxfp_build_factory_hash_read (&packet) &&
-       gx_target_send_ack (self, &packet, 0xe4, NULL) &&
-       gx_target_read_response (self, rx, sizeof rx, &n) &&
-       gxfp_parse_factory_hash_response (rx, n, &dtype, value) &&
-       dtype == 0x0000aaaau;
+  if (!gxfp_build_factory_hash_read (&packet))
+    goto out;
+  if (!gx_target_send_ack (self, &packet, 0xe4, NULL))
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA E4 sanity: ACK not accepted");
+      goto out;
+    }
+  if (!gx_target_read_response (self, rx, sizeof rx, &n))
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA E4 sanity: ACK ok but no response body");
+      goto out;
+    }
+  if (!gxfp_parse_factory_hash_response (rx, n, &dtype, value))
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA E4 sanity: response did not parse as "
+                 "an E4 hash reply, len=%d first=0x%02x", n, n > 0 ? rx[0] : 0);
+      goto out;
+    }
+  if (dtype != 0x0000aaaau)
+    {
+      if (diag)
+        fp_warn ("GXFP51A0 TRANSPORT_DIAG_QA E4 sanity: unexpected dtype=0x%08x "
+                 "(expected 0x0000aaaa)", dtype);
+      goto out;
+    }
+  ok = true;
+
+out:
   OPENSSL_cleanse (value, sizeof value);
   return ok;
 }
@@ -1318,7 +1403,8 @@ gx_upload_config_and_reqtls (FpiDeviceGoodix51A0 *self, gboolean allow_cache)
           if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
               g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
             {
-              fp_warn ("GXFP51A0 target init failed: post-PMK reset/A8");
+              fp_warn ("GXFP51A0 target init failed: post-PMK reset/A8 "
+                       "(raw firmware string received: \"%s\")", fw);
               return FALSE;
             }
           fp_info ("GXFP51A0 post-PMK reset/A8 confirmed: %s", fw);
@@ -1859,6 +1945,45 @@ gx_fdt_drop (const int *base, const int *cur)
   return d / (int) GXFP_FDT_ZONE_COUNT;
 }
 
+/* GOODIX_FDT_ABS (340) is the reference MateBook's own idle mean minus a
+ * margin; every "is this sample proven finger-off" gate below used that
+ * fixed number as a sanity floor BEFORE any per-unit self->fdt_abs exists.
+ * That silently assumed every unit's true idle sits near the reference
+ * population. On a unit whose native idle sits well under 340, no sample
+ * can ever clear the floor, so the per-unit calibration this constant was
+ * supposed to bootstrap can never run (it stays stuck at the generic
+ * default, or latches onto a rare noise outlier that happens to clear it).
+ *
+ * Make the floor a per-board override, same pattern as GXFP_IRQ_LINE /
+ * GXFP_FDT_DOWN_PROOF_QA: unset keeps the validated reference-hardware
+ * behavior; a board whose sensor idles lower ships its own value via a
+ * systemd drop-in. */
+static int
+gx_fdt_anchor_floor (void)
+{
+  static int cached = -1;
+  const char *env;
+
+  if (cached >= 0)
+    return cached;
+
+  env = g_getenv ("GXFP_FDT_ANCHOR_FLOOR");
+  if (env && *env)
+    {
+      char *end = NULL;
+      long v = strtol (env, &end, 10);
+
+      if (end && *end == '\0' && v > 0 && v < 4096)
+        {
+          cached = (int) v;
+          return cached;
+        }
+    }
+
+  cached = GOODIX_FDT_ABS;
+  return cached;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Enrolment and verification, using local descriptors instead of the */
 /*  NBIS pipeline.                                                     */
@@ -2310,7 +2435,8 @@ gx_tls_session (FpiDeviceGoodix51A0 *self)
         if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
             g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
           {
-            fp_warn ("GXFP51A0 TLS retry reset/A8 failed");
+            fp_warn ("GXFP51A0 TLS retry reset/A8 failed "
+                     "(raw firmware string received: \"%s\")", fw);
             break;
           }
         fp_info ("GXFP51A0 TLS retry reset/A8 confirmed: %s", fw);
@@ -2396,7 +2522,7 @@ gx_fdt_clear_stable_sample (guint8 touchflag,
                             gint64 *clean_since_us)
 {
   if ((touchflag & 0x3fu) != 0 ||
-      mean < GOODIX_FDT_ABS ||
+      mean < gx_fdt_anchor_floor () ||
       (anchor_mean >= 0 &&
        anchor_mean - mean > GX_DIAG_BASELINE_MAX_DRIFT))
     {
@@ -2452,7 +2578,7 @@ gx_wait_stable_sensor_clear (FpiDeviceGoodix51A0 *self,
             }
 
           if (!warned &&
-              ((touchflag & 0x3fu) != 0 || mean < GOODIX_FDT_ABS ||
+              ((touchflag & 0x3fu) != 0 || mean < gx_fdt_anchor_floor () ||
                (anchor_mean >= 0 &&
                 anchor_mean - mean > GX_DIAG_BASELINE_MAX_DRIFT)))
             {
@@ -2595,7 +2721,7 @@ gx_s3_snapshot_clean_bg (FpiDeviceGoodix51A0 *self)
       !self->bg_frame || !self->have_fdt ||
       self->bg_dirty || !self->tls_up || age < 0 ||
       age > GX_S3_CLEAN_REFERENCE_PRE_AGE_MAX_US || boot <= 0 ||
-      gx_fdt_mean (self->fdt_base) < GOODIX_FDT_ABS)
+      gx_fdt_mean (self->fdt_base) < gx_fdt_anchor_floor ())
     {
       if (!rolling || !self->s3_saved_bg)
         gx_s3_discard_clean_bg (self);
@@ -2645,7 +2771,7 @@ gx_s3_try_early_finger_reference (FpiDeviceGoodix51A0 *self)
    * previously clean reference. For partial/absent contact, recalibrate
    * normally. This does NOT relax quality/matcher thresholds, which still
    * require actual fingerprint evidence after the image is captured. */
-  if (mean >= GOODIX_FDT_ABS - 30 ||
+  if (mean >= gx_fdt_anchor_floor () - 30 ||
       mean >= self->s3_saved_abs)
     return FALSE;
 
@@ -2690,7 +2816,7 @@ gx_s3_try_early_finger_reference (FpiDeviceGoodix51A0 *self)
           confirm_n += bits & 1u;
         mean = gx_fdt_mean (confirm);
         if (confirm_n < 4 ||
-            mean >= GOODIX_FDT_ABS - 30 ||
+            mean >= gx_fdt_anchor_floor () - 30 ||
             mean >= self->s3_saved_abs ||
             gx_fdt_mean (self->s3_saved_fdt) - mean < 50)
           return FALSE;
@@ -2855,7 +2981,7 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
           off_anchor_mean = mean;
 
         if ((touchflag & 0x3fu) == 0 &&
-            mean >= GOODIX_FDT_ABS &&
+            mean >= gx_fdt_anchor_floor () &&
             off_anchor_mean - mean <= GX_DIAG_BASELINE_MAX_DRIFT)
           break;
 
@@ -2917,7 +3043,7 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
 
             if (gx_fdt_probe_ex (self, t, &touchflag) == 0 &&
                 (touchflag & 0x3fu) == 0 &&
-                gx_fdt_mean (t) >= GOODIX_FDT_ABS)
+                gx_fdt_mean (t) >= gx_fdt_anchor_floor ())
               {
                 for (k = 0; k < (int) GXFP_FDT_ZONE_COUNT; k++)
                   acc[k] += t[k];
@@ -3067,7 +3193,8 @@ gx_recover_capture_context (FpiDeviceGoodix51A0 *self)
   if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
       g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
     {
-      fp_warn ("GXFP51A0 capture-context recovery could not re-establish the firmware boundary");
+      fp_warn ("GXFP51A0 capture-context recovery could not re-establish the "
+               "firmware boundary (raw firmware string received: \"%s\")", fw);
       return FALSE;
     }
 
@@ -5170,7 +5297,7 @@ gx_warm_fast_ready (FpiDeviceGoodix51A0 *self)
   self->fast_first_poll_armed =
     (touchflag & 0x3fu) == 0x3fu && mean < self->fdt_abs;
 
-  if ((touchflag & 0x3fu) == 0 && mean >= GOODIX_FDT_ABS)
+  if ((touchflag & 0x3fu) == 0 && mean >= gx_fdt_anchor_floor ())
     {
       memcpy (self->fdt_base, cur, sizeof self->fdt_base);
       self->fdt_abs = mean - GOODIX_FDT_ABS_MARGIN;
@@ -5213,12 +5340,12 @@ gx_warm_validate (FpiDeviceGoodix51A0 *self)
    * context with a responsive FDT may proceed and let the real Verify capture
    * exercise TLS.  The previous clean background is retained for this press. */
   if ((before_touchflag & 0x3fu) != 0 ||
-      before_mean < GOODIX_FDT_ABS)
+      before_mean < gx_fdt_anchor_floor ())
     {
       self->warm_last_activity_us = g_get_monotonic_time ();
       fp_warn ("GXFP51A0 WARM_REBASE deferred: finger already present "
                "(FDT mean=%d floor=%d); retaining previous background",
-               before_mean, GOODIX_FDT_ABS);
+               before_mean, gx_fdt_anchor_floor ());
       ok = TRUE;
       goto out;
     }
@@ -5240,12 +5367,12 @@ gx_warm_validate (FpiDeviceGoodix51A0 *self)
 
   after_mean = gx_fdt_mean (after);
   if ((after_touchflag & 0x3fu) != 0 ||
-      after_mean < GOODIX_FDT_ABS)
+      after_mean < gx_fdt_anchor_floor ())
     {
       self->warm_last_activity_us = g_get_monotonic_time ();
       fp_warn ("GXFP51A0 WARM_REBASE discarded: finger landed during "
                "background capture (FDT mean=%d floor=%d)",
-               after_mean, GOODIX_FDT_ABS);
+               after_mean, gx_fdt_anchor_floor ());
       ok = TRUE;
       goto out;
     }
@@ -5279,7 +5406,7 @@ gx_cold_prepare (FpiDeviceGoodix51A0 *self)
   gint64 qa_stage = qa_t0;
   gboolean driverstate_ok;
 
-  self->fdt_abs = GOODIX_FDT_ABS;
+  self->fdt_abs = gx_fdt_anchor_floor ();
 
   /* A fresh fprintd process starts at nominal timing, but a same-process cold
    * recovery keeps any protocol timing already proven necessary by missed
@@ -5640,7 +5767,7 @@ gx_dev_suspend (FpDevice *dev)
                   int baseline_mean = gx_fdt_mean (self->fdt_base);
 
                   pre_sleep_clean = (park_touchflag & 0x3fu) == 0 &&
-                                    park_mean >= GOODIX_FDT_ABS &&
+                                    park_mean >= gx_fdt_anchor_floor () &&
                                     ABS (park_mean - baseline_mean) <=
                                     GX_DIAG_BASELINE_MAX_DRIFT;
                 }
@@ -5686,7 +5813,7 @@ gx_dev_suspend (FpDevice *dev)
                   !gx_background_is_fresh (self) ||
                   gx_fdt_probe_ex (self, fdt_after, &touch_after) != 0 ||
                   (touch_after & 0x3fu) != 0 ||
-                  gx_fdt_mean (fdt_after) < GOODIX_FDT_ABS ||
+                  gx_fdt_mean (fdt_after) < gx_fdt_anchor_floor () ||
                   ABS (gx_fdt_mean (fdt_after) -
                        gx_fdt_mean (self->fdt_base)) >
                        GX_DIAG_BASELINE_MAX_DRIFT)
