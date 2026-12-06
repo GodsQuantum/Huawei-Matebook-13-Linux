@@ -2,6 +2,8 @@
 
 **可靠性修订（2026-11-19）**：QA63.2 防止部分触摸污染校准，并在已评分的尝试继续前等待确认手指离开。另有独立的 [KDE 6.8.3 原生候选补丁](integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate)，保留过早发出的认证请求，并可在超时后重启隐式指纹会话。驱动安装器不会替换 KDE。仍须重新进行真机 LOCK/S3 测试；旧 QA63 的结果不能认证本次修订。
 
+**版本状态（2026-12-06）**：[QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) 仍为默认源码安装器，并已发布同步的源码预发行版。[QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) 是独立的受保护真机测试候选版，已在参考设备安装，但尚待真实指纹认证和睡眠恢复测试；其普通安装器已禁用。实验性 FDT 配置未启用。稳定参考版 rel71.74 保持不变。
+
 **当前源码安装器：QA63.2（2026-11-19），Arch 包版本为 QA63-3。**
 **v12 历史试验（2026-11-18）**。当时启用的可选补丁可在不移动鼠标的情况下启动指纹认证，
 并隐藏提示。重新录入右手食指后多次成功解锁，一次采样得分低于 7。

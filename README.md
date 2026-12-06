@@ -2,6 +2,8 @@
 
 **Reliability changes — 19 November 2026.** QA63.2 protects calibration when the sensor is partly touched and waits for a confirmed lift before continuing a scored attempt. A separate [native KDE 6.8.3 candidate](fingerprint/integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate) retains early authentication requests and can restart the implicit fingerprint conversation after a timeout. The driver installer does not replace KDE. Fresh physical LOCK/S3 checks remain required; historical QA63 results do not certify this revision.
 
+**Release status (6 December 2026):** [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) is the default source installer and has a synchronized source prerelease. [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) is a separate guarded field-test source, installed on the reference machine but awaiting physical authentication and lifecycle tests; its ordinary installers are disabled. The non-default FDT profile is not enabled. The rel71.74 stable reference remains unchanged.
+
 **Current GitHub `main` installer: GXFP51A0 QA63.2 (19 November 2026).**
 The Arch and portable installers select QA63.2; `HUAWEI --fingerprint-only` preserves fingerprints, GPU and system settings. QA63 recorded 3/3 first-touch LOCK and 2/2 deep-S3 successes; ±18-degree unknown-finger rejection, genuine S4 and cold-boot reliability remain unverified. rel71.74 is a separate historical release.
 

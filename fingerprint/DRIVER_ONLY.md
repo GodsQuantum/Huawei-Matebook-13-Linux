@@ -7,7 +7,7 @@ first-placement successes do not certify this changed source. Fresh physical
 checks remain required, including unknown fingers, S4, BOOT and REBOOT.
 No extra daemon or sleep hook; enrollment and password fallback remain intact.
 
-**Latest published reference release rel71.74 (2026-10-28)** supersedes rel71.69. The repository source installer QA63.2 is newer than this tagged release. Repeatable S4 is not yet certified; retain passwords and rollback packages. [Release evidence](docs/rel71.74-production-20261028.md).
+**Tagged stable reference release rel71.74 (2026-10-28)** supersedes rel71.69. The default [QA63.2 source prerelease](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) is newer than this stable reference. The [QA63.3 field-test source](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) is experimental and its ordinary installers are disabled pending hardware qualification. Repeatable S4 is not yet certified; retain passwords and rollback packages. [Release evidence](docs/rel71.74-production-20261028.md).
 
 **Historical rel71.69 fingerprint reliability warning (2026-10-27):** rel71.69 is now an **experimental prerelease**. An S4 hibernation resume on the reference machine required 38.69 s to prepare the sensor, and biometric login was unavailable. Previous isolated successful LOCK/S3/S4 trials do not certify reliable sleep, boot or first-touch login. See [confirmed issue #32](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/issues/32). Preserve password fallback; avoid depending on fingerprint alone.
 

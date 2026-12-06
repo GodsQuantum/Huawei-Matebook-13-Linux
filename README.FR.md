@@ -2,6 +2,8 @@
 
 **Corrections de fiabilité — 19 novembre 2026.** QA63.2 protège la calibration en cas de contact partiel et attend un retrait confirmé avant de poursuivre une tentative déjà scorée. Un [candidat KDE 6.8.3 natif distinct](fingerprint/integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate) conserve les demandes d’authentification arrivées trop tôt et peut reprendre la conversation d’empreinte implicite après expiration. L’installateur du pilote ne remplace pas KDE. De nouveaux essais physiques LOCK/S3 restent nécessaires ; les résultats historiques QA63 ne certifient pas cette révision.
 
+**État des versions (6 décembre 2026) :** [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) reste l’installateur par défaut et dispose d’une préversion source synchronisée. [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) est un candidat d’essai distinct, installé sur la machine de référence mais en attente d’essais physiques d’authentification et de veille ; ses installateurs ordinaires sont désactivés. Le profil FDT expérimental n’est pas activé. La référence stable rel71.74 reste inchangée.
+
 <div align="center">
 
 # Huawei MateBook 13 · Linux
