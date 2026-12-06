@@ -2,10 +2,10 @@
 
 **Reliability changes — 19 November 2026.** QA63.2 protects calibration when the sensor is partly touched and waits for a confirmed lift before continuing a scored attempt. A separate [native KDE 6.8.3 candidate](fingerprint/integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate) retains early authentication requests and can restart the implicit fingerprint conversation after a timeout. The driver installer does not replace KDE. Fresh physical LOCK/S3 checks remain required; historical QA63 results do not certify this revision.
 
-**Release status (6 December 2026):** [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) is the default source installer and has a synchronized source prerelease. [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) is a separate guarded field-test source, installed on the reference machine but awaiting physical authentication and lifecycle tests; its ordinary installers are disabled. The non-default FDT profile is not enabled. The rel71.74 stable reference remains unchanged.
+**Release status (6 December 2026):** [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) is the current mainline source QA version and is installed on the reference MateBook. Two real LOCK unlocks succeeded; the second was on the first physical placement. The default FDT profile and biometric protections are unchanged, and the optional custom calibration remains experimental and disabled by default. [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) remains a rollback reference. Repeated LOCK/S3/S4, cold boot, wrong-finger rejection and password fallback on this exact build are not yet certified. rel71.74 remains the older stable reference, not the current source installer.
 
-**Current GitHub `main` installer: GXFP51A0 QA63.2 (19 November 2026).**
-The Arch and portable installers select QA63.2; `HUAWEI --fingerprint-only` preserves fingerprints, GPU and system settings. QA63 recorded 3/3 first-touch LOCK and 2/2 deep-S3 successes; ±18-degree unknown-finger rejection, genuine S4 and cold-boot reliability remain unverified. rel71.74 is a separate historical release.
+**Current GitHub `main` installer: GXFP51A0 QA63.3 (6 December 2026), QA source release.**
+The Arch and portable installers select QA63.3; `HUAWEI --fingerprint-only` preserves fingerprints, GPU and system settings. QA63 recorded 3/3 first-touch LOCK and 2/2 deep-S3 successes; ±18-degree unknown-finger rejection, genuine S4 and cold-boot reliability remain unverified. rel71.74 is a separate historical release.
 
 <div align="center">
 
@@ -25,7 +25,7 @@ Goodix **GXFP51A0 / GF3658 ST411** fingerprint · NVIDIA **MX250** on-demand pow
 
 </div>
 
-**Maintainers and AI agents:** [project map](docs/PROJECT_MAP.md) · [repository rules](AGENTS.md) · [fingerprint current state](fingerprint/docs/rel71.74-production-20261028.md). QA63.2 is the current installer driver; rel71.74 is the latest **published** reference release. Full hardware certification, especially repeated S4, remains open (issue #32). Older rel71.69 data are historical.
+**Maintainers and AI agents:** [project map](docs/PROJECT_MAP.md) · [repository rules](AGENTS.md) · [fingerprint current state](fingerprint/docs/rel71.74-production-20261028.md). QA63.3 is the current installer driver; rel71.74 is the older tagged stable reference. Full hardware certification, especially repeated S4, remains open (issue #32). Older rel71.69 data are historical.
 
 **Fingerprint reliability warning (2026-10-27):** rel71.69 is now an **experimental prerelease**. An S4 hibernation resume on the reference machine required 38.69 s to prepare the sensor, and biometric login was unavailable. Previous isolated successful LOCK/S3/S4 trials do not certify reliable sleep, boot or first-touch login. See [confirmed issue #32](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/issues/32). Preserve password fallback; avoid depending on fingerprint alone.
 
@@ -80,7 +80,7 @@ Other Huawei revisions are not assumed compatible; hardware-specific modules val
 
 | Area | Status | Policy |
 | --- | --- | --- |
-| **Fingerprint** | **QA63.2 current installer · genuine S4 and cold boot not certified** | Repository-native libfprint/fprintd; threshold 7; rel71.30 adds connected enrollment + conservative per-view near-miss rescue |
+| **Fingerprint** | **QA63.3 current QA installer · genuine S4 and cold boot not certified** | Repository-native libfprint/fprintd; threshold 7; rel71.30 adds connected enrollment + conservative per-view near-miss rescue |
 | **MX250 power** | **GPU Manager v3.2** | Intel-first session; MX250 PCI-off while idle; R580 + PRIME only for managed dGPU apps |
 | **Huawei hotkeys / Fn-lock / battery interfaces** | **Mainline Linux** | Use `huawei_wmi`; do not duplicate it |
 | **Intel GPU / Wi-Fi / Bluetooth / camera / touch / stylus / audio** | **Native Linux** | Verify only |

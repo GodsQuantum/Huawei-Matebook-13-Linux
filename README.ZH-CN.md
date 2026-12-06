@@ -2,7 +2,7 @@
 
 **可靠性修订（2026-11-19）**：QA63.2 防止部分触摸污染校准，并在已评分的尝试继续前等待确认手指离开。另有独立的 [KDE 6.8.3 原生候选补丁](fingerprint/integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate)，保留过早发出的认证请求，并可在超时后重启隐式指纹会话。驱动安装器不会替换 KDE。仍须重新进行真机 LOCK/S3 测试；旧 QA63 的结果不能认证本次修订。
 
-**版本状态（2026-12-06）**：[QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) 仍为默认源码安装器，并已发布同步的源码预发行版。[QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) 是独立的受保护真机测试候选版，已在参考设备安装，但尚待真实指纹认证和睡眠恢复测试；其普通安装器已禁用。实验性 FDT 配置未启用。稳定参考版 rel71.74 保持不变。
+**版本状态（2026-12-06）**：[QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) 是当前主分支 QA 源码版本，已在参考 MateBook 安装。两次真实锁屏解锁成功，第二次为首次触摸成功。默认 FDT 配置及生物识别保护不变；自定义校准仍属实验功能，默认禁用。[QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) 保留为回退参考。该版本的重复 LOCK/S3/S4、冷启动、未注册手指拒绝及密码回退仍待认证。rel71.74 为较早的稳定参考版，而非当前源码安装器。
 
 <div align="center">
 
@@ -22,13 +22,13 @@ Goodix **GXFP51A0 / GF3658 ST411** 指纹驱动 · NVIDIA **MX250** 按需电源
 
 </div>
 
-**维护人员与 AI 代理：** [项目结构](docs/PROJECT_MAP.md) · [维护规范](AGENTS.md) · [指纹驱动当前状态](fingerprint/docs/rel71.74-production-20261028.md)。QA63.2 为当前安装器驱动；rel71.74 为最近的已发布参考版。多次 S4 可靠性仍未认证。
+**维护人员与 AI 代理：** [项目结构](docs/PROJECT_MAP.md) · [维护规范](AGENTS.md) · [指纹驱动当前状态](fingerprint/docs/rel71.74-production-20261028.md)。QA63.3 为当前 QA 安装器驱动；rel71.74 为较早的稳定参考版。多次 S4 可靠性仍未认证。
 
 **指纹可靠性警告（2026-10-27）：** rel71.69 现在标记为**实验性预览版本**。一次真实 S4 休眠恢复需要 38.69 秒才能完成传感器准备，且指纹登录未成功。之前个别 LOCK、S3、S4 成功案例不能证明可靠性。参见 [问题 #32](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/issues/32)，务必保留密码登录。
 
 ## 选择安装方式
 
-**当前 `main` 安装器默认：QA63.2（2026-11-19）。** 3/3 次 LOCK 和 2/2 次 deep S3 首次触摸成功来自旧 QA63 的测试，不能认证本次修订。rel71.74 为历史发布版本，请始终保留密码登录。
+**当前 `main` QA 安装器默认：QA63.3（2026-12-06）。** 3/3 次 LOCK 和 2/2 次 deep S3 首次触摸成功来自旧 QA63 的测试，不能认证本次修订。rel71.74 为历史发布版本，请始终保留密码登录。
 
 **仅安装指纹驱动：** `./fingerprint/install.sh`（[独立源码包](fingerprint/DRIVER_ONLY.md)）。**完整 MateBook 13 配置（指纹 + MX250）：** `./install.sh`。**只读硬件检查：** `./install.sh --doctor-only`。
 
@@ -79,7 +79,7 @@ Huawei MateBook 13 `WRTB-WXX9`：
 
 | 模块 | 状态 | 策略 |
 | --- | --- | --- |
-| **指纹** | **QA63.2 当前版本 · S4 尚未认证** | 仓库原生 libfprint/fprintd；阈值 7；rel71.30 增加连通式录入与保守的单视图 near-miss rescue |
+| **指纹** | **QA63.3 当前 QA 版本 · S4 尚未认证** | 仓库原生 libfprint/fprintd；阈值 7；rel71.30 增加连通式录入与保守的单视图 near-miss rescue |
 | **MX250 电源** | **GPU Manager v3.2** | Intel 默认；空闲时 MX250 从 PCI 移除；需要时使用 R580 + PRIME |
 | **Huawei hotkeys / Fn-lock / 电池接口** | **Linux mainline** | 使用 `huawei_wmi`，不重复安装驱动 |
 | **Intel GPU / Wi-Fi / Bluetooth / camera / touch / stylus / audio** | **原生支持** | 只验证 |
