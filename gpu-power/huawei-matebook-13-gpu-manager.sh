@@ -1305,7 +1305,63 @@ root_port_runtime_status() {
 }
 
 current_power_profile() {
-    command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl get 2>/dev/null || echo N/A
+    local profile
+    command -v powerprofilesctl >/dev/null 2>&1 || { echo N/A; return; }
+    profile="$(LC_ALL=C powerprofilesctl get 2>/dev/null)" || { echo N/A; return; }
+    case "$profile" in
+        power-saver|balanced|performance) printf '%s\n' "$profile" ;;
+        *) echo N/A ;;
+    esac
+}
+
+# CPU/platform policy belongs to the desktop power-profile provider.
+# Read its native hold list, rather than guessing from GPU leases or game PIDs.
+# Empty successful output means no holds; unavailable/failed/unknown output
+# must not be mistaken for an empty list. Never set or restore profiles here.
+read_power_profile_holds() {
+    command -v powerprofilesctl >/dev/null 2>&1 || return 1
+    LC_ALL=C powerprofilesctl list-holds 2>/dev/null
+}
+
+power_profile_hold_count() {
+    local holds
+    if (( $# )); then
+        holds="$1"
+    else
+        holds="$(read_power_profile_holds)" || { echo UNKNOWN; return; }
+    fi
+    if [[ -z "${holds//[[:space:]]/}" ]]; then
+        echo 0
+    else
+        awk '/^Hold:[[:space:]]*$/ {n++} END {if(n) print n; else print "UNKNOWN"}' <<< "$holds"
+    fi
+}
+
+show_power_profile_diagnostics() {
+    local profile holds=UNKNOWN details
+    profile="$(current_power_profile)"
+    if details="$(read_power_profile_holds)"; then
+        holds="$(power_profile_hold_count "$details")"
+    fi
+    printf 'POWER_PROFILE=%s\n' "$profile"
+    printf 'POWER_PROFILE_HOLDS=%s\n' "$holds"
+    if [[ "$holds" == 0 && "$profile" == performance ]]; then
+        echo 'POWER_PROFILE_CONTEXT=PERFORMANCE_WITHOUT_HOLD'
+    elif [[ "$holds" == UNKNOWN || "$profile" == N/A ]]; then
+        echo 'POWER_PROFILE_CONTEXT=UNKNOWN'
+    elif [[ "$holds" == 0 ]]; then
+        echo 'POWER_PROFILE_CONTEXT=NO_HOLD'
+    else
+        echo 'POWER_PROFILE_CONTEXT=HELD'
+    fi
+    if (( $# )) && [[ "$1" == --details ]]; then
+        echo 'POWER_PROFILE_HOLD_DETAILS:'
+        if [[ "$holds" == UNKNOWN ]]; then
+            echo 'unavailable'
+        elif [[ "$holds" != 0 ]]; then
+            printf '%s\n' "$details"
+        fi
+    fi
 }
 
 desktop_managed_live() {
@@ -1315,7 +1371,7 @@ desktop_managed_live() {
 }
 
 overview() {
-    local dgpu modules mode ready=NO kernels version root_runtime profile x name live
+    local dgpu modules mode ready=NO kernels version root_runtime profile holds x name live
     dgpu="$(find_dgpu_bdf 2>/dev/null || true)"
     modules="$(lsmod | awk '$1~/^nvidia/{printf "%s ",$1}')"
     if [[ -z "$dgpu" && -z "$modules" ]]; then mode="INTEL ONLY — MX250 off"; else mode="NVIDIA ACTIVE"; fi
@@ -1324,12 +1380,19 @@ overview() {
     version="$(nvidia_available_version)"
     root_runtime="$(root_port_runtime_status)"
     profile="$(current_power_profile)"
+    holds="$(power_profile_hold_count)"
 
     bold "GPU Control $VERSION — Huawei MateBook 13 / GeForce MX250"
     line
     printf 'Mode:              %s\n' "$mode"
     printf 'PCIe root port:    %s\n' "$root_runtime"
     printf 'Power profile:     %s\n' "$profile"
+    printf 'Power profile holds: %s\n' "$holds"
+    if [[ "$profile" == performance && "$holds" == 0 ]]; then
+        echo "Performance without an active hold; check the desktop's selected power profile."
+    elif [[ "$holds" != 0 && "$holds" != UNKNOWN ]]; then
+        echo "An application holds a power profile; see 'HUAWEI --gpu status' for details."
+    fi
     printf 'Running kernel:    %s\n' "$(uname -r)"
     printf 'NVIDIA R580:       %s%s\n' "${version:-not found}" "$([[ "$ready" == YES ]] && echo ' — ready' || echo ' — NOT READY for running kernel')"
     if [[ "$ready" != YES && -n "$kernels" ]]; then
@@ -2241,7 +2304,7 @@ status() {
     printf 'NVIDIA_RUNNING_KERNEL=%s\n' "$(nvidia_running_kernel_ready && echo READY || echo MISSING)"
     printf 'NVIDIA_READY_KERNELS=%s\n' "$(nvidia_ready_kernels | paste -sd, -)"
     printf 'ROOT_RUNTIME=%s\n' "$(root_port_runtime_status)"
-    printf 'POWER_PROFILE=%s\n' "$(current_power_profile)"
+    show_power_profile_diagnostics --details
     echo 'KWIN:'
     systemctl --user show plasma-kwin_wayland.service -p Environment -p DropInPaths --no-pager 2>/dev/null || true
     echo 'POWER:'
@@ -2377,7 +2440,7 @@ doctor() {
     printf 'NVIDIA_RUNNING_KERNEL=%s\n' "$(nvidia_running_kernel_ready && echo READY || echo MISSING)"
     printf 'NVIDIA_READY_KERNELS=%s\n' "$(nvidia_ready_kernels | paste -sd, -)"
     printf 'ROOT_RUNTIME=%s\n' "$(root_port_runtime_status)"
-    printf 'POWER_PROFILE=%s\n' "$(current_power_profile)"
+    show_power_profile_diagnostics
     printf 'KWIN_ISOLATION=%s\n' "$kwin"
     printf 'KWIN_RENDERER_STATE=%s\n' "$renderer_state"
     printf 'KWIN_LIVE_RENDERER=%s\n' "$live_renderer"

@@ -699,6 +699,62 @@ class ManagerV3Tests(unittest.TestCase):
         self.assertNotIn("nvidia-smi", overview.group("body"))
         self.assertIn("rev-parse --is-inside-work-tree", text)
 
+    def test_33b_power_profile_diagnostics_are_read_only_and_distinguish_holds(self):
+        for profile, raw_holds, fail, expected_count, expected_context in (
+            ("power-saver", "", "0", "0", "NO_HOLD"),
+            ("performance", "", "0", "0", "PERFORMANCE_WITHOUT_HOLD"),
+            ("performance", "Hold:\n  Profile: performance\n  Application ID: game\n  Reason: test",
+             "0", "1", "HELD"),
+            ("power-saver", "Hold:\n  Profile: performance\n\nHold:\n  Profile: power-saver",
+             "0", "2", "HELD"),
+            ("performance", "", "1", "UNKNOWN", "UNKNOWN"),
+            ("performance", "unsupported output", "0", "UNKNOWN", "UNKNOWN"),
+            ("unexpected", "", "0", "0", "UNKNOWN"),
+        ):
+            with self.subTest(profile=profile, raw_holds=raw_holds, fail=fail):
+                with tempfile.TemporaryDirectory() as d:
+                    td = Path(d); env = test_env(td)
+                    calls = td / "ppd-calls"
+                    env.update({"TEST_PROFILE": profile, "TEST_HOLDS": raw_holds,
+                                "TEST_FAIL": fail, "TEST_CALLS": str(calls)})
+                    code = self.source_cmd(r'''
+                        powerprofilesctl() {
+                            printf '%s\n' "$*" >> "$TEST_CALLS"
+                            [[ "$LC_ALL" == C ]] || return 99
+                            case "$1" in
+                                get) printf '%s\n' "$TEST_PROFILE" ;;
+                                list-holds) [[ "$TEST_FAIL" == 0 ]] || return 1
+                                            printf '%s' "$TEST_HOLDS" ;;
+                                *) return 99 ;;
+                            esac
+                        }
+                        show_power_profile_diagnostics --details
+                    ''')
+                    out = bash(code, env)
+                    self.assertEqual(out.returncode, 0, out.stderr)
+                    self.assertIn("POWER_PROFILE_HOLDS=" + expected_count, out.stdout)
+                    self.assertIn("POWER_PROFILE_CONTEXT=" + expected_context, out.stdout)
+                    self.assertEqual(calls.read_text().splitlines(), ["get", "list-holds"])
+                    if expected_count == "UNKNOWN":
+                        self.assertIn("POWER_PROFILE_HOLD_DETAILS:\nunavailable", out.stdout)
+                    if expected_count == "1":
+                        self.assertIn("Application ID: game", out.stdout)
+
+    def test_33c_power_profile_provider_absent(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = test_env(Path(d))
+            out = bash(self.source_cmd(r'''
+                command() {
+                    if [[ "$*" == "-v powerprofilesctl" ]]; then return 1; fi
+                    builtin command "$@"
+                }
+                show_power_profile_diagnostics --details
+            '''), env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("POWER_PROFILE=N/A", out.stdout)
+            self.assertIn("POWER_PROFILE_HOLDS=UNKNOWN", out.stdout)
+            self.assertIn("POWER_PROFILE_CONTEXT=UNKNOWN", out.stdout)
+
     def test_34_steam_localconfig_discovers_real_userdata_config_depth(self):
         with tempfile.TemporaryDirectory() as d:
             td = Path(d); env = test_env(td)
