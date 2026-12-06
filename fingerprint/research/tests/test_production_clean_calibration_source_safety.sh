@@ -16,7 +16,8 @@ b=s.index("gx_preprocess (", a)
 f=s[a:b]
 assert "gx_wait_clean_anchor (self, &off_anchor_mean)" in f
 assert "gx_wait_sensor_clear (self, off_anchor_mean, &clear_mean)" in f
-assert "off_anchor_mean - mean <= GX_DIAG_BASELINE_MAX_DRIFT" in f
+assert "gx_fdt_clean_candidate (touchflag, mean, off_anchor_mean)" in f
+assert "anchor_mean - mean <= GX_DIAG_BASELINE_MAX_DRIFT" in s
 assert "off_anchor_mean - baseline_mean > GX_DIAG_BASELINE_MAX_DRIFT" in f
 assert "capture_diagnostic && off_anchor_mean" not in f
 PY2

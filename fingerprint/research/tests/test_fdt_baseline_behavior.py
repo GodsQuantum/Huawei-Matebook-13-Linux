@@ -13,7 +13,10 @@ assert SOURCE.count(START) == 1 and SOURCE.count(END) >= 1
 a = SOURCE.index(START)
 b = SOURCE.index(END, a) + len(END)
 BLOCK = SOURCE[a:b]
-assert "if (!nb)" in BLOCK and "gx_s3_snapshot_clean_bg (self)" in BLOCK
+assert "if (!nb || (gx_fdt_custom_floor () && nb != 4))" in BLOCK and "gx_s3_snapshot_clean_bg (self)" in BLOCK
+helper_start=SOURCE.index("static gboolean\ngx_fdt_clean_candidate (")
+helper_end=SOURCE.index("\n}",helper_start)+2
+CLEAN=SOURCE[helper_start:helper_end]
 
 C = r"""
 #define _POSIX_C_SOURCE 200809L
@@ -22,13 +25,14 @@ C = r"""
 #include <string.h>
 #define TRUE 1
 #define FALSE 0
-#define GOODIX_FDT_ABS 330
-#define GOODIX_FDT_ABS_MARGIN 10
+#define GOODIX_FDT_ABS 340
+#define GOODIX_FDT_ABS_MARGIN 24
 #define GX_DIAG_BASELINE_MAX_DRIFT 20
 #define GX_DIAG_BASELINE_ATTEMPTS 4
 #define GXFP_FDT_ZONE_COUNT 6
 #define GX_CALIB_RETOUCH_DWELL_US 650000
 typedef unsigned char guint8;
+typedef int gboolean;
 typedef struct {
   int have_fdt, fdt_base[6], fdt_abs, saved, discarded, cursor;
   int ok[4], touch[4], mean[4];
@@ -54,15 +58,20 @@ static int gx_diag_press_countdown(Fake *self,int m)
 { (void)self; (void)m; return TRUE; }
 static void gx_s3_snapshot_clean_bg(Fake *self){self->saved++;}
 static void gx_s3_discard_clean_bg(Fake *self){self->discarded++;}
+static int custom_floor;
+static int gx_fdt_anchor_floor(void) { return custom_floor ? 190 : GOODIX_FDT_ABS; }
+static int gx_fdt_custom_floor(void) { return custom_floor; }
+""" + CLEAN + r"""
 static int actual_baseline(Fake *self)
 {
- int q,k,off_anchor_mean=-1,capture_diagnostic=0;
+ int q,k,off_anchor_mean=custom_floor ? 198 : -1,capture_diagnostic=0;
 """ + BLOCK + r"""
 }
 static int run(int scenario)
 {
  Fake d={0};
- for(int i=0;i<4;i++){d.ok[i]=1; d.touch[i]=0; d.mean[i]=355;}
+ custom_floor=scenario>=6;
+ for(int i=0;i<4;i++){d.ok[i]=1; d.touch[i]=0; d.mean[i]=custom_floor ? 198 : 355;}
  switch(scenario){
  case 0: break;  /* all four clean */
  case 1: d.ok[1]=d.ok[2]=d.ok[3]=0; break; /* 1 good, 3 no responses */
@@ -70,6 +79,11 @@ static int run(int scenario)
  case 3: for(int i=0;i<4;i++) d.ok[i]=0; break; /* no responses */
  case 4: for(int i=0;i<4;i++) d.touch[i]=0x3f; break; /* 4 touched */
  case 5: for(int i=0;i<4;i++) d.mean[i]=220; break; /* too low */
+ case 6: break; /* custom profile, four clean and anchored */
+ case 7: d.ok[1]=0; break; /* incomplete set */
+ case 8: d.touch[1]=1; break; /* partial contact */
+ case 9: d.mean[1]=219; break; /* upward drift */
+ case 10: d.mean[1]=189; break; /* below floor */
  default: return 99;
  }
  setenv("GXFP_HELD_FINGER_ROLLING_BG_QA","1",1);
@@ -113,6 +127,11 @@ class RealFdtBaseline(unittest.TestCase):
         self.assertEqual(self.run_case(4),0)
     def test_all_low_baselines_rejected(self):
         self.assertEqual(self.run_case(5),0)
+    def test_custom_profile_requires_all_four_clean_anchored_samples(self):
+        self.assertEqual(self.run_case(6),1)
+        for scenario in (7,8,9,10):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(self.run_case(scenario),0)
 
 if __name__ == "__main__":
     unittest.main()
