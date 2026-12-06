@@ -2,6 +2,7 @@
 """Exercise the driver contact lifecycle with synthetic FDT and image replies."""
 
 from pathlib import Path
+import os
 import shlex
 import subprocess
 import tempfile
@@ -30,6 +31,10 @@ STUBS = r"""
 #define GOODIX_FDT_ABS 340
 #define GOODIX_FDT_ABS_MARGIN 24
 #define GOODIX_FDT_DROP 30
+#define GX_DIAG_BASELINE_MAX_DRIFT 20
+#define GX_CLEAR_WAIT_MS 15000
+#define GX_CALIB_POLL_US (50 * 1000)
+#define GX_CALIB_PREIMAGE_DWELL_US G_GINT64_CONSTANT(140000)
 #define GOODIX_IMG_PIXELS (80 * 64)
 #define GX_POLL_OFF 100
 #define GX_POLL_MAX 300
@@ -91,17 +96,19 @@ first_argument (const char *format, ...)
 
 static int release_logs, ready_logs;
 static int before_mask, after_mask, sample_mean, fail_probe;
-static gboolean capture_fails;
+static gboolean capture_fails, warm_scenario;
+static gint64 time_us = 1000;
 
 static gint64
 test_clock (void)
 {
-  static gint64 time_us = 1000;
 
   time_us += 100;
   return time_us;
 }
 #define g_get_monotonic_time test_clock
+static void test_sleep (gulong us) { time_us += (gint64) us; }
+#define g_usleep test_sleep
 
 static int
 gx_fdt_probe_ex (FpiDeviceGoodix51A0 *self, int *zones, guint8 *mask)
@@ -110,7 +117,7 @@ gx_fdt_probe_ex (FpiDeviceGoodix51A0 *self, int *zones, guint8 *mask)
 
   if (fail_probe == -1 || probe == fail_probe)
     return -1;
-  *mask = (guint8) (probe == 1 ? before_mask : after_mask);
+  *mask = (guint8) ((warm_scenario ? self->captures == 0 : probe == 1) ? before_mask : after_mask);
   for (int i = 0; i < GXFP_FDT_ZONE_COUNT; i++)
     zones[i] = sample_mean;
   return 0;
@@ -244,6 +251,7 @@ run_warm (const char *mode, gboolean pacing_suppressed)
     .warm_last_activity_us = 200,
     .have_fdt = TRUE,
   };
+  warm_scenario = TRUE;
   gboolean ready;
   gboolean image_retained = TRUE;
   gboolean image_updated = TRUE;
@@ -521,7 +529,10 @@ class ContactLifecycle(unittest.TestCase):
         cls.exe = Path(tmp.name) / "contact"
         functions = (
             "gx_fdt_touch_count", "gx_fdt_touch_is_finger", "gx_fdt_mean",
-            "gx_fdt_drop", "gx_cancelled", "gx_cold_contact_gate_ready",
+            "gx_fdt_drop", "gx_fdt_parse_anchor_floor", "gx_fdt_anchor_floor",
+            "gx_fdt_custom_floor", "gx_fdt_clean_candidate",
+            "gx_fdt_clear_stable_sample", "gx_wait_stable_sensor_clear",
+            "gx_cancelled", "gx_cold_contact_gate_ready",
             "gx_fdt_release_confirmed", "gx_report_ready", "gx_report_release",
             "gx_retry_rebase_after_release", "gx_poll_on", "gx_poll_first_held",
             "gx_poll_off", "gx_run_state",
@@ -538,13 +549,17 @@ class ContactLifecycle(unittest.TestCase):
         )
 
     def case(self, mode, action="-", before=0, after=None, mean=355, fail_probe=0,
-             flag=0, complete=0, **expected):
+             flag=0, complete=0, anchor_floor=None, **expected):
         if after is None:
             after = before if mode == "release" else 0
+        env=os.environ.copy()
+        env.pop("GXFP_FDT_ANCHOR_FLOOR",None)
+        if anchor_floor is not None:
+            env["GXFP_FDT_ANCHOR_FLOOR"]=str(anchor_floor)
         result = subprocess.run(
             [str(self.exe), mode, action, str(before), str(after), str(mean),
              str(fail_probe), str(flag), str(complete)],
-            check=True, capture_output=True, text=True, timeout=5,
+            check=True, capture_output=True, text=True, timeout=5, env=env,
         )
         observed = dict(field.split("=") for field in result.stdout.split())
         self.assertEqual({key: observed[key] for key in expected},
@@ -569,6 +584,18 @@ class ContactLifecycle(unittest.TestCase):
                   refresh="updated", fdt="updated", floor=331, have_fdt=1,
                   activity="updated", pacing=0)
 
+    def test_custom_floor_retains_fast_ready_reference(self):
+        self.case("fast", anchor_floor=320, ready=1, probes=1, captures=0,
+                  fdt="retained", floor=326, image="retained")
+    def test_custom_floor_warm_rebase_requires_stable_and_anchored_clear(self):
+        self.case("warm", anchor_floor=320, ready=1, captures=1, image="updated",
+                  refresh="updated", fdt="updated", floor=331)
+        self.case("warm", anchor_floor=320, mean=325, ready=1, probes=1,
+                  captures=0, image="retained", fdt="retained", floor=326)
+        self.case("warm", anchor_floor=320, after=1, ready=1, captures=1,
+                  image="retained", fdt="retained", floor=326)
+        self.case("warm", anchor_floor=320, fail_probe=2, ready=0, captures=0,
+                  image="retained", fdt="retained", floor=326)
     def test_warm_failed_validation_preserves_reference_and_restores_pacing(self):
         for fail_probe, capture_fails, previous_pacing in (
             (1, 0, 0), (2, 0, 0), (0, 1, 0), (0, 1, 1),

@@ -65,10 +65,14 @@ assert "self->warm_sleep_clock_valid = FALSE" in abandon
 # boundaries were rejected before this function, so defer the rebase and let
 # the real Verify frame exercise TLS.
 assert "gx_fdt_probe_ex (self, cur, &before_touchflag)" in warm
-assert "(before_touchflag & 0x3fu) != 0" in warm
-assert "(after_touchflag & 0x3fu) != 0" in warm
-assert "before_mean < GOODIX_FDT_ABS" in warm
-assert warm.index("before_mean < GOODIX_FDT_ABS") < warm.index("gx_capture_warm_background_frame (self, fresh_bg)")
+assert "gx_fdt_clean_candidate (before_touchflag, before_mean," in warm
+assert "gx_fdt_clean_candidate (after_touchflag, after_mean," in warm
+clean=fn("gx_fdt_clean_candidate")
+assert "(touchflag & 0x3fu) == 0" in clean
+assert "mean >= gx_fdt_anchor_floor ()" in clean
+assert warm.index("gx_fdt_clean_candidate (before_touchflag, before_mean,") < warm.index("gx_capture_warm_background_frame (self, fresh_bg)")
+assert warm.index("gx_wait_stable_sensor_clear (self, gx_fdt_mean (self->fdt_base),") < warm.index("gx_capture_warm_background_frame (self, fresh_bg)")
+assert warm.index("gx_capture_warm_background_frame (self, fresh_bg)") < warm.index("gx_fdt_clean_candidate (after_touchflag, after_mean,") < warm.index("memcpy (self->bg_frame, fresh_bg")
 assert "gx_capture_warm_background_frame (self, fresh_bg)" in warm
 assert "gx_capture_frame (self, fresh_bg, TRUE)" not in warm
 assert "memcpy (self->bg_frame, fresh_bg" in warm

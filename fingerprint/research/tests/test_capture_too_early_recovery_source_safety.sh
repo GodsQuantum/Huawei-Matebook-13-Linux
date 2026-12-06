@@ -15,7 +15,6 @@ f=s[a:b]
 assert "GX_CLEAR_WAIT_MS" in f
 assert "gx_fdt_probe_ex (self, cur, &touchflag)" in f
 assert "gx_fdt_clear_stable_sample" in f
-assert "(touchflag & 0x3fu) != 0" in s
 assert "GX_CALIB_RETOUCH_DWELL_US" in s
 assert "calibration could not find a stable clean sensor" in f
 assert "CALIBRATION_LIFT_REQUIRED" in f
@@ -25,7 +24,9 @@ f=s[a:b]
 assert "gx_wait_sensor_clear (self, off_anchor_mean, &clear_mean)" in f
 assert "FDT baseline contaminated by touch" in f
 assert "gx_wait_sensor_clear_stable (self, off_anchor_mean, NULL," in f
-assert "(touchflag & 0x3fu) == 0" in f
-assert "mean >= GOODIX_FDT_ABS" in f
+assert "gx_fdt_clean_candidate (touchflag, mean, off_anchor_mean)" in f
+assert "gx_fdt_clean_candidate (touchflag, gx_fdt_mean (t)," in f
+assert "(touchflag & 0x3fu) == 0" in s
+assert "mean >= gx_fdt_anchor_floor ()" in s
 PY2
 echo 'test_capture_too_early_recovery_source_safety: OK (stable no-finger gate)'

@@ -10,7 +10,8 @@ FLAGS=("GXFP_S3_FRESH_BG_QA", "GXFP_FDT_DOWN_PROOF_QA",
 class HuaweiQA63Install(unittest.TestCase):
  def test_arch_package_and_huawei_exact_version(self):
   pkg=(FP/"packaging/arch/PKGBUILD").read_text()
-  self.assertIn("pkgver=1.94.100.goodix51a0.qa63\npkgrel=3",pkg)
+  expected_rel=4 if (FP/"EXPERIMENTAL_BUILD_ONLY").is_file() else 3
+  self.assertIn(f"pkgver=1.94.100.goodix51a0.qa63\npkgrel={expected_rel}\n",pkg)
   root=(ROOT/"install.sh").read_text()
   self.assertIn("fingerprint_expected_version()",root)
   self.assertIn("--fingerprint-only) DO_PLATFORM=0; DO_GPU=0; DO_FINGERPRINT=1",root)

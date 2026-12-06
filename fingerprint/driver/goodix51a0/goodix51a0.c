@@ -2387,6 +2387,69 @@ gx_tls_session (FpiDeviceGoodix51A0 *self)
 #define GX_CALIB_RETOUCH_DWELL_US G_GINT64_CONSTANT(650000)
 #define GX_CALIB_POLL_US         (50 * 1000)
 
+/* The floor is a bootstrap sanity check, not a match threshold. Accept only
+ * a bounded decimal administrator-supplied value. An unset/invalid setting
+ * retains the existing reference profile; a non-default value is an
+ * experimental, per-unit calibration, never automatically selected. */
+static int
+gx_fdt_parse_anchor_floor (const char *text)
+{
+  unsigned int value = 0;
+
+  if (!text || !*text)
+    return GOODIX_FDT_ABS;
+
+  for (const char *p = text; *p; p++)
+    {
+      if (*p < '0' || *p > '9')
+        return GOODIX_FDT_ABS;
+      value = value * 10u + (unsigned int) (*p - '0');
+      if (value > 4095u)
+        return GOODIX_FDT_ABS;
+    }
+
+  /* Keep the derived detection and early-reference margins positive. This
+   * arithmetic check alone does not establish a safe hardware calibration. */
+  if (value <= GOODIX_FDT_ABS_MARGIN || value <= 30u)
+    return GOODIX_FDT_ABS;
+
+  return (int) value;
+}
+
+static int
+gx_fdt_anchor_floor (void)
+{
+  static gsize cached;
+
+  if (g_once_init_enter (&cached))
+    {
+      int floor = gx_fdt_parse_anchor_floor (g_getenv ("GXFP_FDT_ANCHOR_FLOOR"));
+      g_once_init_leave (&cached, (gsize) floor);
+    }
+
+  return (int) cached;
+}
+
+static gboolean
+gx_fdt_custom_floor (void)
+{
+  return gx_fdt_anchor_floor () != GOODIX_FDT_ABS;
+}
+
+/* A configured floor is necessary but not sufficient. In the experimental
+ * profile, reject drift in either direction from an independently observed
+ * clean anchor. The default profile keeps its existing one-sided guard. */
+static gboolean
+gx_fdt_clean_candidate (guint8 touchflag, int mean, int anchor_mean)
+{
+  return (touchflag & 0x3fu) == 0 &&
+         mean >= gx_fdt_anchor_floor () &&
+         (anchor_mean < 0 ||
+          (anchor_mean - mean <= GX_DIAG_BASELINE_MAX_DRIFT &&
+           (!gx_fdt_custom_floor () ||
+            mean - anchor_mean <= GX_DIAG_BASELINE_MAX_DRIFT)));
+}
+
 static gboolean
 gx_fdt_clear_stable_sample (guint8 touchflag,
                             int mean,
@@ -2395,10 +2458,7 @@ gx_fdt_clear_stable_sample (guint8 touchflag,
                             gint64 dwell_us,
                             gint64 *clean_since_us)
 {
-  if ((touchflag & 0x3fu) != 0 ||
-      mean < GOODIX_FDT_ABS ||
-      (anchor_mean >= 0 &&
-       anchor_mean - mean > GX_DIAG_BASELINE_MAX_DRIFT))
+  if (!gx_fdt_clean_candidate (touchflag, mean, anchor_mean))
     {
       *clean_since_us = 0;
       return FALSE;
@@ -2416,11 +2476,14 @@ static gboolean
 gx_wait_stable_sensor_clear (FpiDeviceGoodix51A0 *self,
                              int anchor_mean,
                              int *out_mean,
-                             gint64 dwell_us)
+                             gint64 dwell_us,
+                             gboolean bounded)
 {
   gint64 deadline_us = g_get_monotonic_time () +
-                       (gint64) GX_CLEAR_WAIT_MS * 1000;
+                       (bounded ? dwell_us + 2 * GX_CALIB_POLL_US :
+                        (gint64) GX_CLEAR_WAIT_MS * 1000);
   gint64 clean_since_us = 0;
+  int dwell_anchor = anchor_mean;
   int cur[GXFP_FDT_ZONE_COUNT];
   gboolean warned = FALSE;
 
@@ -2438,7 +2501,12 @@ gx_wait_stable_sensor_clear (FpiDeviceGoodix51A0 *self,
         {
           mean = gx_fdt_mean (cur);
           now_us = g_get_monotonic_time ();
-          if (gx_fdt_clear_stable_sample (touchflag, mean, anchor_mean,
+          if (bounded && now_us > deadline_us)
+            return FALSE;
+          if (gx_fdt_custom_floor () && anchor_mean < 0 &&
+              clean_since_us == 0)
+            dwell_anchor = mean;
+          if (gx_fdt_clear_stable_sample (touchflag, mean, dwell_anchor,
                                           now_us, dwell_us,
                                           &clean_since_us))
             {
@@ -2451,10 +2519,11 @@ gx_wait_stable_sensor_clear (FpiDeviceGoodix51A0 *self,
               return TRUE;
             }
 
+          if (bounded && !gx_fdt_clean_candidate (touchflag, mean, dwell_anchor))
+            return FALSE;
+
           if (!warned &&
-              ((touchflag & 0x3fu) != 0 || mean < GOODIX_FDT_ABS ||
-               (anchor_mean >= 0 &&
-                anchor_mean - mean > GX_DIAG_BASELINE_MAX_DRIFT)))
+              !gx_fdt_clean_candidate (touchflag, mean, dwell_anchor))
             {
               fp_warn ("GXFP51A0 CALIBRATION_LIFT_REQUIRED keep finger OFF "
                        "until ImageBase is ready; mean=%d anchor=%d "
@@ -2463,7 +2532,11 @@ gx_wait_stable_sensor_clear (FpiDeviceGoodix51A0 *self,
             }
         }
       else
-        clean_since_us = 0;
+        {
+          if (bounded)
+            return FALSE;
+          clean_since_us = 0;
+        }
 
       g_usleep (GX_CALIB_POLL_US);
     }
@@ -2477,7 +2550,7 @@ static gboolean
 gx_wait_clean_anchor (FpiDeviceGoodix51A0 *self, int *out_mean)
 {
   gboolean ok = gx_wait_stable_sensor_clear (self, -1, out_mean,
-                                              GX_CALIB_CLEAN_DWELL_US);
+                                              GX_CALIB_CLEAN_DWELL_US, FALSE);
   if (ok)
     fp_info ("GXFP51A0 clean calibration anchor: mean=%d", *out_mean);
   return ok;
@@ -2490,7 +2563,7 @@ gx_wait_sensor_clear_stable (FpiDeviceGoodix51A0 *self,
                              gint64 dwell_us)
 {
   return gx_wait_stable_sensor_clear (self, off_anchor_mean, out_mean,
-                                      dwell_us);
+                                      dwell_us, FALSE);
 }
 
 static gboolean
@@ -2591,6 +2664,12 @@ gx_s3_snapshot_clean_bg (FpiDeviceGoodix51A0 *self)
   /* The only accepted backgrounds were captured with a fully clear sensor
    * AND a valid subsequent FDT baseline. Never retain pending, dirty,
    * missing or old references from an unfinished biometric operation. */
+  if (gx_fdt_custom_floor ())
+    {
+      gx_s3_discard_clean_bg (self);
+      return;
+    }
+
   if ((!self->warm_valid && !rolling) ||
       !self->bg_frame || !self->have_fdt ||
       self->bg_dirty || !self->tls_up || age < 0 ||
@@ -2624,7 +2703,8 @@ gx_s3_try_early_finger_reference (FpiDeviceGoodix51A0 *self)
   gint64 saved_age;
   int mean;
 
-  if (!self->s3_saved_bg || boot <= 0 ||
+  if (gx_fdt_custom_floor () ||
+      !self->s3_saved_bg || boot <= 0 ||
       self->s3_saved_at_boot_us <= 0)
     return FALSE;
 
@@ -2836,7 +2916,7 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
 
         if (!gx_wait_sensor_clear (self, off_anchor_mean, &clear_mean))
           return FALSE;
-        if (clear_mean > off_anchor_mean)
+        if (!gx_fdt_custom_floor () && clear_mean > off_anchor_mean)
           off_anchor_mean = clear_mean;
 
         if (!gx_capture_avg (self, GOODIX_BG_FRAMES, self->bg_frame))
@@ -2851,12 +2931,10 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
           return FALSE;
 
         mean = gx_fdt_mean (cur);
-        if (mean > off_anchor_mean)
+        if (!gx_fdt_custom_floor () && mean > off_anchor_mean)
           off_anchor_mean = mean;
 
-        if ((touchflag & 0x3fu) == 0 &&
-            mean >= GOODIX_FDT_ABS &&
-            off_anchor_mean - mean <= GX_DIAG_BASELINE_MAX_DRIFT)
+        if (gx_fdt_clean_candidate (touchflag, mean, off_anchor_mean))
           break;
 
         fp_warn ("GXFP51A0 background contaminated by touch: mean=%d anchor=%d touch=0x%02x; discarding",
@@ -2916,8 +2994,8 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
             guint8 touchflag = 0;
 
             if (gx_fdt_probe_ex (self, t, &touchflag) == 0 &&
-                (touchflag & 0x3fu) == 0 &&
-                gx_fdt_mean (t) >= GOODIX_FDT_ABS)
+                gx_fdt_clean_candidate (touchflag, gx_fdt_mean (t),
+                                        gx_fdt_custom_floor () ? off_anchor_mean : -1))
               {
                 for (k = 0; k < (int) GXFP_FDT_ZONE_COUNT; k++)
                   acc[k] += t[k];
@@ -2925,7 +3003,7 @@ gx_prepare_capture_context_once (FpiDeviceGoodix51A0 *self,
               }
           }
 
-        if (!nb)
+        if (!nb || (gx_fdt_custom_floor () && nb != 4))
           continue;
 
         for (k = 0; k < (int) GXFP_FDT_ZONE_COUNT; k++)
@@ -5170,7 +5248,8 @@ gx_warm_fast_ready (FpiDeviceGoodix51A0 *self)
   self->fast_first_poll_armed =
     (touchflag & 0x3fu) == 0x3fu && mean < self->fdt_abs;
 
-  if ((touchflag & 0x3fu) == 0 && mean >= GOODIX_FDT_ABS)
+  if (!gx_fdt_custom_floor () &&
+      (touchflag & 0x3fu) == 0 && mean >= GOODIX_FDT_ABS)
     {
       memcpy (self->fdt_base, cur, sizeof self->fdt_base);
       self->fdt_abs = mean - GOODIX_FDT_ABS_MARGIN;
@@ -5212,13 +5291,14 @@ gx_warm_validate (FpiDeviceGoodix51A0 *self)
    * boundaries were handled before this function, so an otherwise warm
    * context with a responsive FDT may proceed and let the real Verify capture
    * exercise TLS.  The previous clean background is retained for this press. */
-  if ((before_touchflag & 0x3fu) != 0 ||
-      before_mean < GOODIX_FDT_ABS)
+  if (!gx_fdt_clean_candidate (before_touchflag, before_mean,
+                               gx_fdt_custom_floor () && self->have_fdt ?
+                               gx_fdt_mean (self->fdt_base) : -1))
     {
       self->warm_last_activity_us = g_get_monotonic_time ();
       fp_warn ("GXFP51A0 WARM_REBASE deferred: finger already present "
                "(FDT mean=%d floor=%d); retaining previous background",
-               before_mean, GOODIX_FDT_ABS);
+               before_mean, gx_fdt_anchor_floor ());
       ok = TRUE;
       goto out;
     }
@@ -5229,6 +5309,15 @@ gx_warm_validate (FpiDeviceGoodix51A0 *self)
    * conflates calibration with baseline refresh and can reset useful sensor
    * state. Reuse the warm T0 validation image as the new background, then
    * prove the sensor stayed clear before adopting it. */
+  /* For a non-reference floor, never replace the known-clean reference
+   * using a single FDT observation. Keep the existing baseline as anchor;
+   * reuse the existing bounded stable-clear sampler before capturing. */
+  if (gx_fdt_custom_floor () &&
+      (!self->have_fdt ||
+       !gx_wait_stable_sensor_clear (self, gx_fdt_mean (self->fdt_base),
+                                     NULL, GX_CALIB_PREIMAGE_DWELL_US, TRUE)))
+    goto out;
+
   if (!gx_capture_warm_background_frame (self, fresh_bg))
     {
       fp_warn ("GXFP51A0 warm FDT answered but GET_IMAGE/TLS validation failed");
@@ -5239,13 +5328,14 @@ gx_warm_validate (FpiDeviceGoodix51A0 *self)
     goto out;
 
   after_mean = gx_fdt_mean (after);
-  if ((after_touchflag & 0x3fu) != 0 ||
-      after_mean < GOODIX_FDT_ABS)
+  if (!gx_fdt_clean_candidate (after_touchflag, after_mean,
+                               gx_fdt_custom_floor () ?
+                               gx_fdt_mean (self->fdt_base) : -1))
     {
       self->warm_last_activity_us = g_get_monotonic_time ();
       fp_warn ("GXFP51A0 WARM_REBASE discarded: finger landed during "
                "background capture (FDT mean=%d floor=%d)",
-               after_mean, GOODIX_FDT_ABS);
+               after_mean, gx_fdt_anchor_floor ());
       ok = TRUE;
       goto out;
     }
@@ -5629,7 +5719,7 @@ gx_dev_suspend (FpDevice *dev)
            * that a stored ImageBase was clear minutes earlier. If this
            * optional fast probe fails, proceed with the normal sleep and
            * leave resume to ordinary full cold calibration. */
-          if (warm && self->have_fdt && !self->bg_dirty)
+          if (!gx_fdt_custom_floor () && warm && self->have_fdt && !self->bg_dirty)
             {
               int park_fdt[GXFP_FDT_ZONE_COUNT];
               guint8 park_touchflag = 0xff;

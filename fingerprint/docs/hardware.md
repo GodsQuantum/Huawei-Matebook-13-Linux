@@ -53,3 +53,29 @@ pin 41 (`GSPI0_CLK`) and GPIO offset 264 to Intel pin 189 (`UART0_RXD`). The
 only line shown as consumed in the GPIO debug snapshot was offset 35 for the
 touchpad; offsets 48 and 264 were unclaimed at that time. These offset-to-pin
 mappings must not be replaced with raw Intel pin numbers in userspace code.
+
+## Experimental FDT anchor portability (PR #81)
+
+The HONOR NBR-WAX9 report in PR #81 motivates an opt-in bootstrap
+calibration floor. The default remains 340; an invalid override falls back
+to the default. The floor is not the biometric matching threshold.
+
+A non-default floor requires independent stable, clean sensor observations,
+bounded dwell and bidirectional drift checks before a background may be
+adopted. Four clean samples are required during cold calibration. The
+fast-ready path must not update the baseline from a single sample, and the
+non-default profile does not reuse cached S3 references: it falls back to
+cold calibration. No raw frame logging is introduced.
+
+The source-safety and executable regression suites and the libfprint
+1.94.100 build pass. The new profile is not yet hardware-qualified on the
+reported HONOR or the MateBook. No override value is recommended for
+production until clean/finger separation and lifecycle behavior are
+measured on the actual device.
+
+The maintainer-only field-test package QA63.3 (Arch qa63-4) is
+built from the guarded PR code on the experimental branch. Normal
+installers are blocked on that branch. The current reference profile
+and all matching thresholds are retained. The non-default calibration
+profile is not enabled by this package. Physical results must be
+recorded before promoting any change to the default installer.
