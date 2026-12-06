@@ -1,13 +1,13 @@
-**Current GitHub `main` installable driver: QA63.2 (2026-11-19).**
-The Arch package uses `libfprint-goodix51a0 1.94.100.goodix51a0.qa63-3`;
-the portable installer uses `rel71.74-qa63.2`. This revision protects warm
+**Current GitHub `main` installable QA driver: QA63.3 (2026-12-06).**
+The Arch package uses `libfprint-goodix51a0 1.94.100.goodix51a0.qa63-4`;
+the portable installer uses `rel71.74-qa63.3`. This revision protects warm
 calibration against partial contact and preserves the active attempt while
 waiting for a confirmed lift. The earlier QA63's 3/3 LOCK and 2/2 true deep-S3
 first-placement successes do not certify this changed source. Fresh physical
 checks remain required, including unknown fingers, S4, BOOT and REBOOT.
 No extra daemon or sleep hook; enrollment and password fallback remain intact.
 
-**Tagged stable reference release rel71.74 (2026-10-28)** supersedes rel71.69. The default [QA63.2 source prerelease](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) is newer than this stable reference. The [QA63.3 field-test source](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) is experimental and its ordinary installers are disabled pending hardware qualification. Repeatable S4 is not yet certified; retain passwords and rollback packages. [Release evidence](docs/rel71.74-production-20261028.md).
+**Tagged stable reference release rel71.74 (2026-10-28)** supersedes rel71.69. The [QA63.3 installable QA source prerelease](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) is newer than this stable reference. [QA63.2](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) remains available for rollback; the earlier QA63.3 field-test tag remains build-only. The mainline QA profile is not fully hardware certified. Repeatable S4 is not yet certified; retain passwords and rollback packages. [Release evidence](docs/rel71.74-production-20261028.md).
 
 **Historical rel71.69 fingerprint reliability warning (2026-10-27):** rel71.69 is now an **experimental prerelease**. An S4 hibernation resume on the reference machine required 38.69 s to prepare the sensor, and biometric login was unavailable. Previous isolated successful LOCK/S3/S4 trials do not certify reliable sleep, boot or first-touch login. See [confirmed issue #32](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/issues/32). Preserve password fallback; avoid depending on fingerprint alone.
 
@@ -44,7 +44,7 @@ You can alternatively clone the full repo and execute `./fingerprint/install.sh`
 
 ## Option B — Arch/CachyOS precompiled driver
 
-Download the [rel71.74 Arch package](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/download/matebook13-rel71.74/libfprint-goodix51a0-1.94.100.goodix51a0-71.74-x86_64.pkg.tar.zst). This is NOT the newer QA63.2 package. Compare its SHA-256 with the release notes and install via `sudo pacman -U` after reviewing package contents and conflicts. This replaces the distro `libfprint` package with the reviewed driver package; do not force package conflicts. The package includes native libfprint/fprintd resident configuration; no extra prewarm helper or sleep service.
+Download the [rel71.74 Arch package](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/download/matebook13-rel71.74/libfprint-goodix51a0-1.94.100.goodix51a0-71.74-x86_64.pkg.tar.zst). This is NOT the newer QA63.3 package. Compare its SHA-256 with the release notes and install via `sudo pacman -U` after reviewing package contents and conflicts. This replaces the distro `libfprint` package with the reviewed driver package; do not force package conflicts. The package includes native libfprint/fprintd resident configuration; no extra prewarm helper or sleep service.
 
 ## Fingerprints — native GUI or optional guided wizard
 

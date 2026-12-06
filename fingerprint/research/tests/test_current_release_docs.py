@@ -48,12 +48,14 @@ class CurrentRelease(unittest.TestCase):
  def test_current_source_vs_published_release(self):
   pkgver=re.search(r'^pkgver=(.+)$',PKG.read_text(),re.M).group(1)
   self.assertIn('goodix51a0.qa63',pkgver)
+  self.assertEqual(PKGREL,'4')
+  self.assertFalse((ROOT/'fingerprint/EXPERIMENTAL_BUILD_ONLY').exists())
   self.assertEqual((ROOT/'fingerprint/STABLE_RELEASE').read_text().strip(),'rel71.74')
   for file in ('README.md','README.FR.md','README.ZH-CN.md',
                'fingerprint/README.md','fingerprint/README.FR.md','fingerprint/README.ZH-CN.md'):
    with self.subTest(file=file):
     text=(ROOT/file).read_text()
-    self.assertIn('QA63.2',text)
+    self.assertIn('QA63.3',text)
     self.assertIn('rel71.74',text)
     self.assertIn('gxfp51a0-enroll',text)
     self.assertIn('fprintd',text)
@@ -61,12 +63,13 @@ class CurrentRelease(unittest.TestCase):
   for file in ('AGENTS.md','docs/PROJECT_MAP.md'):
    with self.subTest(file=file):
     text=(ROOT/file).read_text()
-    self.assertIn('QA63.2',text)
+    self.assertIn('QA63.3',text)
     self.assertIn('rel71.74',text)
   for file in ('README.md','README.FR.md','README.ZH-CN.md'):
    with self.subTest(file=file):
     text=(ROOT/file).read_text()
     self.assertIn('releases/tag/matebook13-rel71.74',text)
+    self.assertIn('releases/tag/matebook13-qa63.3-mainline',text)
     self.assertNotIn('fingerprint-rel71.69%20EXPERIMENTAL',text)
 
  def test_published_asset_urls_and_historical_constraints(self):

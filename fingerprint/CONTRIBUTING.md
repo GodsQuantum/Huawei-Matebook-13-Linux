@@ -82,4 +82,4 @@ bounded writes, explicit stop conditions and final GPIO264 LOW restoration.
 
 ## Documentation
 
-Keep all root and fingerprint `README.md`, `README.FR.md` and `README.ZH-CN.md` translations synchronized. Distinguish the tagged QA63.2 default source installer, the rel71.74 stable-reference release assets, and the QA63.3 experimental field-test source; do not promote the candidate before hardware qualification. Update [public certification requirements](docs/real-hardware-certification.md) when relevant and the private canonical workspace handoff (never publish) when the current boundary changes.
+Keep all root and fingerprint `README.md`, `README.FR.md` and `README.ZH-CN.md` translations synchronized. Distinguish the installable QA63.3 mainline source prerelease, the earlier build-only QA63.3 tag, the QA63.2 rollback source, and the rel71.74 stable-reference assets. Do not mark QA as stable or enable the experimental FDT profile before hardware qualification. Update [public certification requirements](docs/real-hardware-certification.md) when relevant and the private canonical workspace handoff (never publish) when the current boundary changes.

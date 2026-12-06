@@ -2,9 +2,9 @@
 
 **可靠性修订（2026-11-19）**：QA63.2 防止部分触摸污染校准，并在已评分的尝试继续前等待确认手指离开。另有独立的 [KDE 6.8.3 原生候选补丁](integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate)，保留过早发出的认证请求，并可在超时后重启隐式指纹会话。驱动安装器不会替换 KDE。仍须重新进行真机 LOCK/S3 测试；旧 QA63 的结果不能认证本次修订。
 
-**版本状态（2026-12-06）**：[QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) 仍为默认源码安装器，并已发布同步的源码预发行版。[QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) 是独立的受保护真机测试候选版，已在参考设备安装，但尚待真实指纹认证和睡眠恢复测试；其普通安装器已禁用。实验性 FDT 配置未启用。稳定参考版 rel71.74 保持不变。
+**版本状态（2026-12-06）**：[QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) 是当前主分支 QA 源码版本，已在参考 MateBook 安装。两次真实锁屏解锁成功，第二次为首次触摸成功。默认 FDT 配置及生物识别保护不变；自定义校准仍属实验功能，默认禁用。[QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) 保留为回退参考。该版本的重复 LOCK/S3/S4、冷启动、未注册手指拒绝及密码回退仍待认证。rel71.74 为较早的稳定参考版，而非当前源码安装器。
 
-**当前源码安装器：QA63.2（2026-11-19），Arch 包版本为 QA63-3。**
+**当前 QA 源码安装器：QA63.3（2026-12-06），Arch 包版本为 QA63-4。**
 **v12 历史试验（2026-11-18）**。当时启用的可选补丁可在不移动鼠标的情况下启动指纹认证，
 并隐藏提示。重新录入右手食指后多次成功解锁，一次采样得分低于 7。
 两次经内核证实的深度 S3 恢复后，均在重新放置手指后成功解锁。
@@ -26,7 +26,7 @@
 
 ### 推荐预览版 rel71.30；已完整验证的回退版本 rel71.24
 
-当时的默认版本为 rel71.30（现已被 QA63.2 取代）。在 MateBook 13 参考机通过 KDE 图形界面完成指纹录入后，8/8 次正确指纹验证达到阈值 7。之后的人工负面测试中，未注册手指连续获得 2/3/4 分并被拒绝，已注册右手食指获得 16 分并成功解锁。此结果并非对所有设备的安全性统计证明。独立机器、Ubuntu/GNOME、冷启动和 deep-S3 测试尚未完成。rel71.24 是最近完整验证过的 cold-boot/deep-S3 回退版本；rel71.18 保留为更早的不可变回退基线。
+当时的默认版本为 rel71.30（现已被 QA63.3 取代）。在 MateBook 13 参考机通过 KDE 图形界面完成指纹录入后，8/8 次正确指纹验证达到阈值 7。之后的人工负面测试中，未注册手指连续获得 2/3/4 分并被拒绝，已注册右手食指获得 16 分并成功解锁。此结果并非对所有设备的安全性统计证明。独立机器、Ubuntu/GNOME、冷启动和 deep-S3 测试尚未完成。rel71.24 是最近完整验证过的 cold-boot/deep-S3 回退版本；rel71.18 保留为更早的不可变回退基线。
 
 关键 recovery 在 libfprint 枚举之前执行：
 
@@ -98,7 +98,7 @@ Benjamin Allègre（Sigfrodr）在 Sigfrodr/libfprint-goodixtls 中发布了 too
 
 ## 各发行版安装说明
 
-rel24–rel61 的旧测试记录保存在[技术历史](docs/history/)、[研究日志](docs/research-log.md)以及 Git 历史中，它们不是当前的安装步骤。当前安装器使用 QA63.2；rel71.30 曾是历史预览版，rel71.24 是更早的回退测试版本。
+rel24–rel61 的旧测试记录保存在[技术历史](docs/history/)、[研究日志](docs/research-log.md)以及 Git 历史中，它们不是当前的安装步骤。当前 QA 安装器使用 QA63.3；rel71.30 曾是历史预览版，rel71.24 是更早的回退测试版本。
 
 ### Arch / CachyOS
 
@@ -106,7 +106,7 @@ rel24–rel61 的旧测试记录保存在[技术历史](docs/history/)、[研究
 
     ./fingerprint/install-arch.sh
 
-安装器检查 GXFP51A0、构建 QA63.2 驱动、安装 libfprint-goodix51a0，并使用已有的原生 fprintd 服务及必要的 gpiochip 权限。不会新增预热服务、周期 keepalive 或外部 S3 恢复钩子。默认保留桌面包及 QML；历史 Plasma 6.7.5 集成需要显式选择 `--legacy-plasma-patches`。之后可使用桌面标准设置，或：
+安装器检查 GXFP51A0、构建 QA63.3 驱动、安装 libfprint-goodix51a0，并使用已有的原生 fprintd 服务及必要的 gpiochip 权限。不会新增预热服务、周期 keepalive 或外部 S3 恢复钩子。默认保留桌面包及 QML；历史 Plasma 6.7.5 集成需要显式选择 `--legacy-plasma-patches`。之后可使用桌面标准设置，或：
 
     # 请通过 KDE/GNOME 原生图形界面添加、删除和验证指纹。
     # 安装程序不启动命令行录入或验证。

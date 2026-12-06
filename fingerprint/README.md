@@ -2,9 +2,9 @@
 
 **Reliability changes — 19 November 2026.** QA63.2 protects calibration when the sensor is partly touched and waits for a confirmed lift before continuing a scored attempt. A separate [native KDE 6.8.3 candidate](integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate) retains early authentication requests and can restart the implicit fingerprint conversation after a timeout. The driver installer does not replace KDE. Fresh physical LOCK/S3 checks remain required; historical QA63 results do not certify this revision.
 
-**Release status (6 December 2026):** [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) is the default source installer and has a synchronized source prerelease. [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) is a separate guarded field-test source, installed on the reference machine but awaiting physical authentication and lifecycle tests; its ordinary installers are disabled. The non-default FDT profile is not enabled. The rel71.74 stable reference remains unchanged.
+**Release status (6 December 2026):** [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) is the current mainline source QA version and is installed on the reference MateBook. Two real LOCK unlocks succeeded; the second was on the first physical placement. The default FDT profile and biometric protections are unchanged, and the optional custom calibration remains experimental and disabled by default. [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) remains a rollback reference. Repeated LOCK/S3/S4, cold boot, wrong-finger rejection and password fallback on this exact build are not yet certified. rel71.74 remains the older stable reference, not the current source installer.
 
-**Current source installer: QA63.2 (19 November 2026), Arch package QA63-3.**
+**Current QA source installer: QA63.3 (6 December 2026), Arch package QA63-4.**
 **Historical v12 trials (18 November).** The then-active opt-in workaround
 started fingerprint authentication without pointer movement and hid the
 prompt. Several unlocks passed after right-index re-enrollment. One placement
@@ -38,7 +38,7 @@ Earlier rel71.30 and rel71.24 reference notes below are historical, not the curr
 
 ### Recommended preview: rel71.30 (reference-machine field test)
 
-At that historical time rel71.30 was the default (superseded by QA63.2). Native KDE enrollment followed by eight successful scored verification captures on the reference MateBook 13 at threshold 7 (7, 10, 7, 13, 9, 11, 11, 19). No post-enrollment ACK/TLS errors were logged during that series. This is not a population-level false-acceptance estimate. rel71.24 is still the last fully cold-boot/deep-S3 validated rollback (rel71.18 older immutable reference).
+At that historical time rel71.30 was the default (superseded by QA63.3). Native KDE enrollment followed by eight successful scored verification captures on the reference MateBook 13 at threshold 7 (7, 10, 7, 13, 9, 11, 11, 19). No post-enrollment ACK/TLS errors were logged during that series. This is not a population-level false-acceptance estimate. rel71.24 is still the last fully cold-boot/deep-S3 validated rollback (rel71.18 older immutable reference).
 
 ### Changes in rel71.30
 
@@ -185,7 +185,7 @@ Neither path silently replaces the current desktop packages.
 
 ## Current package invariants
 
-The Arch/CachyOS package contains the QA63.2 driver and a drop-in for the
+The Arch/CachyOS package contains the QA63.3 driver and a drop-in for the
 existing native fprintd service. It does **not** package:
 
 - a separate boot-prime helper or service;
@@ -207,7 +207,7 @@ no biometric capture dump writer.
 
 ## Installation by distribution
 
-Research from rel24–rel61 is retained in [historical research](docs/history/), the [research log](docs/research-log.md) and Git history. These notes are **not current installation instructions**. The current source installer selects QA63.2; rel71.30 and rel71.24 are historical preview and rollback references.
+Research from rel24–rel61 is retained in [historical research](docs/history/), the [research log](docs/research-log.md) and Git history. These notes are **not current installation instructions**. The current QA source installer selects QA63.3; rel71.30 and rel71.24 are historical preview and rollback references.
 
 ### Arch / CachyOS
 

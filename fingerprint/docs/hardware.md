@@ -73,9 +73,9 @@ reported HONOR or the MateBook. No override value is recommended for
 production until clean/finger separation and lifecycle behavior are
 measured on the actual device.
 
-The maintainer-only field-test package QA63.3 (Arch qa63-4) is
-built from the guarded PR code on the experimental branch. Normal
-installers are blocked on that branch. The current reference profile
-and all matching thresholds are retained. The non-default calibration
-profile is not enabled by this package. Physical results must be
-recorded before promoting any change to the default installer.
+QA63.3 (Arch qa63-4) was first packaged on the build-only field-test
+branch, then synchronized as the installable mainline QA source after two
+real reference-device LOCK unlocks. Its driver and Arch package inputs
+are unchanged from that tested artifact. The non-default calibration
+profile is not enabled by the package. Sleep, negative and password
+fallback qualification remain open; no stable certification is claimed.

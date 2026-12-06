@@ -4,6 +4,24 @@ The driver is NOT certified until the **same installed package** passes
 cold BOOT, reboot, true deep S3, repeated first-placement KDE LOCK, wrong-finger
 rejection, and password fallback on actual hardware under human supervision.
 
+## QA63.3 reference LOCK — 6 December 2026
+
+Same installed Arch driver QA63-4 and KScreenLocker 6.8.3-1.3, with
+unchanged default FDT profile. Two operator-reported normal lock/unlock
+trials succeeded; one required two scored captures, the second succeeded
+on the first physical placement confirmed by the operator.
+
+| Trial | Operator placements | Scored captures | Result | FAST_READY | Warm rebase |
+| --- | --- | --- | --- | ---: | ---: |
+| 1 | Not specified | 3/7, then 7/7 | Positive terminal | 53 ms | 821 ms |
+| 2 | 1 | 7/7 | Positive terminal | 62 ms | 851 ms |
+
+The exact driver/package sources are synchronized into the QA mainline.
+These results do not certify repeatable first-placement LOCK, deep S3/S4,
+cold BOOT, unknown-finger rejection or password fallback for QA63.3.
+Keep the password fallback and QA63.2 rollback. No custom FDT setting
+was enabled. No raw biometric data or private journal is published.
+
 ## Actual QA63.2 + KScreenLocker 6.8.3-1.3 hardware unlocks — 23 November 2026
 
 **Two positive operator-reported hardware results, corroborated by journal.**

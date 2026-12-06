@@ -2,9 +2,9 @@
 
 **Corrections de fiabilité — 19 novembre 2026.** QA63.2 protège la calibration en cas de contact partiel et attend un retrait confirmé avant de poursuivre une tentative déjà scorée. Un [candidat KDE 6.8.3 natif distinct](integration/kscreenlocker-upstream-s3/README.md#plasma-683-native-readiness-candidate) conserve les demandes d’authentification arrivées trop tôt et peut reprendre la conversation d’empreinte implicite après expiration. L’installateur du pilote ne remplace pas KDE. De nouveaux essais physiques LOCK/S3 restent nécessaires ; les résultats historiques QA63 ne certifient pas cette révision.
 
-**État des versions (6 décembre 2026) :** [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) reste l’installateur par défaut et dispose d’une préversion source synchronisée. [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3) est un candidat d’essai distinct, installé sur la machine de référence mais en attente d’essais physiques d’authentification et de veille ; ses installateurs ordinaires sont désactivés. Le profil FDT expérimental n’est pas activé. La référence stable rel71.74 reste inchangée.
+**État des versions (6 décembre 2026) :** [QA63.3 / qa63-4](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.3-mainline) est la version QA actuelle de main et celle installée sur le MateBook de référence. Deux déverrouillages réels réussis, dont le second dès la première pose. Le profil FDT par défaut et les protections biométriques restent inchangés ; la calibration personnalisée est expérimentale et désactivée par défaut. [QA63.2 / qa63-3](https://github.com/GodsQuantum/Huawei-Matebook-13-Linux/releases/tag/matebook13-qa63.2) reste une référence de retour arrière. La répétabilité LOCK/S3/S4, le démarrage à froid, le rejet d'un doigt inconnu et le secours par mot de passe restent à certifier pour cette version. rel71.74 reste l'ancienne référence stable, distincte de l'installateur source actuel.
 
-**Installateurs actuels : QA63.2 (19 novembre 2026), paquet Arch QA63-3.**
+**Installateurs QA actuels : QA63.3 (6 décembre 2026), paquet Arch QA63-4.**
 **Essais historiques avec v12 (18 novembre).** Le correctif facultatif,
 actif à l’époque, lançait l’authentification par empreinte sans déplacement
 de la souris et masquait l’invite. Après réenregistrement de l’index droit,
@@ -37,7 +37,7 @@ Pilote libfprint natif avec temporisation SPI CS de 50 µs vérifiée par traça
 
 ### Préversion recommandée rel71.30
 
-À l'époque, rel71.30 était installée par défaut (aujourd'hui remplacée par QA63.2). Après réenrôlement dans KDE, les 8 captures de vérification relevées sur le MateBook 13 de référence ont toutes atteint le seuil 7. rel71.24 reste le dernier rollback validé en cold-boot et deep-S3 ; Un premier contrôle négatif a été effectué : majeur droit non enregistré refusé (scores 2/3/4), puis index droit accepté immédiatement (score 16, seuil 7). Cela ne constitue pas une mesure statistique du taux de fausses acceptations. Des essais sur d'autres machines restent nécessaires. rel71.18 reste le rollback historique.
+À l'époque, rel71.30 était installée par défaut (aujourd'hui remplacée par QA63.3). Après réenrôlement dans KDE, les 8 captures de vérification relevées sur le MateBook 13 de référence ont toutes atteint le seuil 7. rel71.24 reste le dernier rollback validé en cold-boot et deep-S3 ; Un premier contrôle négatif a été effectué : majeur droit non enregistré refusé (scores 2/3/4), puis index droit accepté immédiatement (score 16, seuil 7). Cela ne constitue pas une mesure statistique du taux de fausses acceptations. Des essais sur d'autres machines restent nécessaires. rel71.18 reste le rollback historique.
 
 Le recovery décisif s'exécute avant l'énumération libfprint :
 
@@ -112,7 +112,7 @@ Benjamin Allègre (Sigfrodr) publie tools/eval/fp_eval.py dans Sigfrodr/libfprin
 
 ## Installation par distribution
 
-Les anciennes expériences (rel24–rel61) restent accessibles dans l’[historique technique](docs/history/), le [journal de recherche](docs/research-log.md) et Git. Elles ne constituent pas la procédure actuelle. Les installateurs source sélectionnent QA63.2 ; rel71.30 et rel71.24 sont des références historiques de préversion et de retour arrière.
+Les anciennes expériences (rel24–rel61) restent accessibles dans l’[historique technique](docs/history/), le [journal de recherche](docs/research-log.md) et Git. Elles ne constituent pas la procédure actuelle. Les installateurs source QA sélectionnent QA63.3 ; rel71.30 et rel71.24 sont des références historiques de préversion et de retour arrière.
 
 ### Arch / CachyOS
 
@@ -122,7 +122,7 @@ Depuis la racine du dépôt :
 ./fingerprint/install-arch.sh
 ```
 
-L'installateur vérifie la présence du `GXFP51A0`, compile le pilote QA63.2, installe `libfprint-goodix51a0` et utilise le service fprintd natif existant avec l'accès gpiochip nécessaire. Il n'ajoute aucun service de préchauffage, keepalive périodique ni hook de reprise S3. Les paquets et le QML du bureau restent inchangés par défaut ; les anciennes intégrations Plasma 6.7.5 exigent l'option explicite `--legacy-plasma-patches`.
+L'installateur vérifie la présence du `GXFP51A0`, compile le pilote QA63.3, installe `libfprint-goodix51a0` et utilise le service fprintd natif existant avec l'accès gpiochip nécessaire. Il n'ajoute aucun service de préchauffage, keepalive périodique ni hook de reprise S3. Les paquets et le QML du bureau restent inchangés par défaut ; les anciennes intégrations Plasma 6.7.5 exigent l'option explicite `--legacy-plasma-patches`.
 
 Ensuite, l'interface native (KDE **Configuration du système → Utilisateurs**, GNOME **Paramètres → Utilisateurs**) reste le choix par défaut ; l'assistant guidé optionnel est une application **distincte**. L'installateur n'enrôle et ne vérifie jamais d'empreintes automatiquement.
 
