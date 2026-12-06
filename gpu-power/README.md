@@ -48,6 +48,10 @@ This manager owns the MX250 PCI/module lifecycle while it is installed. Do not p
 
 For CPU/platform power policy, keep one desktop-integrated provider such as `power-profiles-daemon`; do not install TLP/auto-cpufreq merely for this script. GPU Control reports the active profile but does not override the user's global policy. Heavy applications may independently use `powerprofilesctl launch` to hold `performance` only for their lifetime.
 
+The dashboard and `doctor` report the active native profile hold count (`POWER_PROFILE_HOLDS`); `status` also displays the applications and reasons. A `PERFORMANCE_WITHOUT_HOLD` context is not proof of a stuck game: Performance may have been deliberately selected. An unavailable or unsupported query is reported as unknown, not zero.
+
+On CachyOS, use `game-performance` for individual games when wanted, not for Steam itself. The [native HoldProfile API](https://power-profiles-daemon-3v1n0-b70231ec1c573ac1bbe38f86440a681ab59.pages.freedesktop.org/gdbus-org.freedesktop.UPower.PowerProfiles.html) releases a hold on caller disconnect or explicit release; other holds and subsequent user selections must be respected. Do not force a saved profile on game exit or GPU cleanup. See the [CachyOS gaming guide](https://wiki.cachyos.org/configuration/gaming/) and [reported restoration issue #217](https://github.com/CachyOS/CachyOS-Settings/issues/217). A prior selected Performance profile may legitimately remain after a game exits. GPU Control never changes CPU power policy.
+
 ## Architecture
 
 ### Idle / boot

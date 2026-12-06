@@ -36,6 +36,10 @@ NVIDIA 590 及以后分支已停止支持 Pascal。MX250 用户必须使用专�
 
 CPU/平台电源策略建议只保留一个桌面集成提供者，例如 `power-profiles-daemon`。GPU Control 只报告当前 profile，不会覆盖全局策略；重负载应用可以单独通过 `powerprofilesctl launch` 在自己的生命周期内临时保持 `performance`。
 
+仪表盘和 `doctor` 显示原生电源配置的活动保持数量（`POWER_PROFILE_HOLDS`）；`status` 也显示应用标识与原因。没有保持请求的 Performance（`PERFORMANCE_WITHOUT_HOLD`）并不意味着游戏异常退出，可能是用户主动选择。无法查询时显示未知，而不是零。
+
+在 CachyOS 上，按需为单个游戏使用 `game-performance`，不要包装 Steam 客户端本身。[原生 HoldProfile API](https://power-profiles-daemon-3v1n0-b70231ec1c573ac1bbe38f86440a681ab59.pages.freedesktop.org/gdbus-org.freedesktop.UPower.PowerProfiles.html) 在调用者断开或主动释放时解除保持；必须尊重其他保持及用户后续选择。不要在游戏退出或 GPU 清理时强制恢复旧电源配置。参阅 [CachyOS 游戏指南](https://wiki.cachyos.org/configuration/gaming/) 和[问题 #217](https://github.com/CachyOS/CachyOS-Settings/issues/217)。此前主动选择的 Performance 可能正常保留。GPU Control 不修改 CPU 电源策略。
+
 ## 架构
 
 ### 空闲 / 启动
