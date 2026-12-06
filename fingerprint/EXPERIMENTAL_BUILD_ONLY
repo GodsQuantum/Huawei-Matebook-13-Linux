@@ -1,0 +1,4 @@
+QA63.3 / Arch qa63-4: isolated maintainer field-test package of PR #81.
+Not a production release; standard installers must refuse this branch.
+Default reference configuration unchanged; do not activate experimental floor without physical qualification.
+Retain the exact QA63-3 rollback package and password fallback.
