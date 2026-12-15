@@ -4911,8 +4911,11 @@ gx_capture_done (GObject *src, GAsyncResult *res, gpointer user_data)
                            best, GX_MATCH_THRESHOLD,
                            gallery ? gallery->len : 0);
                 }
-              else if (t->tries >= GX_VERIFY_MAX_ATTEMPTS)
+              else if (t->tries >= GX_VERIFY_MAX_ATTEMPTS ||
+                       !gallery || gallery->len == 0)
                 {
+                  /* With no stored prints (fprintd's duplicate check before
+                   * the first enrolment) more presses cannot change this. */
                   fpi_device_identify_report (dev, NULL, NULL, NULL);
                   t->match_reported = TRUE;
                   fp_info ("identify: no-match reported after %d fixed presses "
