@@ -38,6 +38,12 @@
 #define GCM_TAG_LEN             16u
 #define GCM_KEY_BLOCK_LEN       40u
 
+/* Firmware 14108 offers only TLS_PSK_WITH_AES_128_CBC_SHA256 (0x00AE). */
+#define CBC_SUITE              0x00aeu
+#define CBC_MAC_LEN             32u
+#define CBC_BLOCK_LEN           16u
+#define CBC_KEY_BLOCK_LEN       96u
+
 struct _GxTls
 {
   SSL_CTX   *ctx;
@@ -51,6 +57,7 @@ struct _GxTls
   guint8     psk[64];
   gsize      psk_len;
   gchar     *identity;
+  gboolean   fw_14108;
 
   /* TLS 1.2 PSK-AES128-GCM traffic material. The sensor is the client,
    * therefore image records use the client_write key and fixed IV. */
@@ -58,6 +65,8 @@ struct _GxTls
   guint8     server_key[GCM_KEY_LEN];
   guint8     client_iv[GCM_FIXED_IV_LEN];
   guint8     server_iv[GCM_FIXED_IV_LEN];
+  gboolean   cbc;
+  guint8     client_mac[CBC_MAC_LEN];
   guint64    read_seq;
   gboolean   keys_ready;
 
@@ -168,7 +177,7 @@ static gboolean
 derive_record_keys (GxTls *t, GError **error)
 {
   SSL_SESSION *sess = SSL_get_session (t->ssl);
-  guint8 master[48], cr[32], sr[32], seed[64], kb[GCM_KEY_BLOCK_LEN];
+  guint8 master[48], cr[32], sr[32], seed[64], kb[CBC_KEY_BLOCK_LEN];
   gsize n;
 
   if (!sess)
@@ -186,15 +195,26 @@ derive_record_keys (GxTls *t, GError **error)
       return FALSE;
     }
 
+  t->cbc = SSL_CIPHER_get_protocol_id (SSL_get_current_cipher (t->ssl)) == CBC_SUITE;
   memcpy (seed, sr, 32);
   memcpy (seed + 32, cr, 32);
   tls_prf (master, sizeof master, "key expansion", seed, sizeof seed,
-           kb, sizeof kb);
-  memcpy (t->client_key, kb, GCM_KEY_LEN);
-  memcpy (t->server_key, kb + GCM_KEY_LEN, GCM_KEY_LEN);
-  memcpy (t->client_iv, kb + 2 * GCM_KEY_LEN, GCM_FIXED_IV_LEN);
-  memcpy (t->server_iv, kb + 2 * GCM_KEY_LEN + GCM_FIXED_IV_LEN,
-          GCM_FIXED_IV_LEN);
+           kb, t->cbc ? CBC_KEY_BLOCK_LEN : GCM_KEY_BLOCK_LEN);
+  if (t->cbc)
+    {
+      /* client MAC, server MAC, client key, server key; IVs are per record. */
+      memcpy (t->client_mac, kb, CBC_MAC_LEN);
+      memcpy (t->client_key, kb + 2 * CBC_MAC_LEN, GCM_KEY_LEN);
+      memcpy (t->server_key, kb + 2 * CBC_MAC_LEN + GCM_KEY_LEN, GCM_KEY_LEN);
+    }
+  else
+    {
+      memcpy (t->client_key, kb, GCM_KEY_LEN);
+      memcpy (t->server_key, kb + GCM_KEY_LEN, GCM_KEY_LEN);
+      memcpy (t->client_iv, kb + 2 * GCM_KEY_LEN, GCM_FIXED_IV_LEN);
+      memcpy (t->server_iv, kb + 2 * GCM_KEY_LEN + GCM_FIXED_IV_LEN,
+              GCM_FIXED_IV_LEN);
+    }
 
   /* After ChangeCipherSpec the client's Finished is encrypted at sequence 0.
    * The first post-handshake application record is therefore sequence 1. */
@@ -245,7 +265,7 @@ psk_server_cb (SSL *ssl, const char *identity, unsigned char *psk,
 
 GxTls *
 gx_tls_new (const guint8 *psk, gsize psk_len, const gchar *identity,
-            GxTlsSend send, GxTlsRecv recv, gpointer user)
+            gboolean fw_14108, GxTlsSend send, GxTlsRecv recv, gpointer user)
 {
   GxTls *t;
 
@@ -256,6 +276,7 @@ gx_tls_new (const guint8 *psk, gsize psk_len, const gchar *identity,
   memcpy (t->psk, psk, psk_len);
   t->psk_len = psk_len;
   t->identity = g_strdup (identity);
+  t->fw_14108 = fw_14108;
   t->send = send;
   t->recv = recv;
   t->user = user;
@@ -276,20 +297,21 @@ gx_tls_handshake_run (GxTls *t, GError **error)
     }
 
   /* GXFP51A0 Windows transcript negotiates TLS 1.2 suite 0x00A8:
-   * TLS_PSK_WITH_AES_128_GCM_SHA256. */
+   * TLS_PSK_WITH_AES_128_GCM_SHA256. Firmware 14108 offers only 0x00AE. */
   SSL_CTX_set_min_proto_version (t->ctx, TLS1_2_VERSION);
   SSL_CTX_set_max_proto_version (t->ctx, TLS1_2_VERSION);
   /* ST411SEC_APP_14115 uses the classic TLS 1.2 PRF; EMS must stay off. */
   SSL_CTX_set_options (t->ctx, SSL_OP_NO_EXTENDED_MASTER_SECRET);
-  if (!SSL_CTX_set_cipher_list (t->ctx, "PSK-AES128-GCM-SHA256"))
+  if (!SSL_CTX_set_cipher_list (t->ctx, t->fw_14108 ? "PSK-AES128-CBC-SHA256"
+                                                    : "PSK-AES128-GCM-SHA256"))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                   "PSK-AES128-GCM-SHA256 unavailable in this OpenSSL build");
+                   "required PSK-AES128 suite unavailable in this OpenSSL build");
       return FALSE;
     }
   SSL_CTX_set_psk_server_callback (t->ctx, psk_server_cb);
   SSL_CTX_set_msg_callback (t->ctx, tls_msg_trace_cb);
-  if (t->identity)
+  if (t->identity && !t->fw_14108)
     SSL_CTX_use_psk_identity_hint (t->ctx, t->identity);
 
   t->ssl = SSL_new (t->ctx);
@@ -343,6 +365,73 @@ gx_tls_write (GxTls *t, const guint8 *buf, gsize len)
 /*  Record decryption                                                  */
 /* ------------------------------------------------------------------ */
 
+/* TLS 1.2 CBC record: explicit IV, then AES-CBC over plaintext, HMAC and
+ * padding. Nothing is returned unless both padding and HMAC are valid. */
+static gssize
+decrypt_cbc_record (GxTls *t, const guint8 *raw, gsize raw_len,
+                    guint8 *out, gsize out_cap)
+{
+  const gsize cipher_len = raw_len - 5 - CBC_BLOCK_LEN;
+  g_autofree guint8 *clear = NULL;
+  g_autofree guint8 *mac_input = NULL;
+  guint8 mac[EVP_MAX_MD_SIZE];
+  unsigned int mac_len = 0;
+  EVP_CIPHER_CTX *c = NULL;
+  gsize pad, len;
+  guint8 bad = 0;
+  int n = 0, fin = 0;
+  gssize result = -1;
+
+  if (raw_len < 5 + CBC_BLOCK_LEN + CBC_MAC_LEN + CBC_BLOCK_LEN ||
+      cipher_len % CBC_BLOCK_LEN != 0 || cipher_len > G_MAXINT)
+    return -1;
+
+  clear = g_malloc (cipher_len);
+  c = EVP_CIPHER_CTX_new ();
+  if (!c ||
+      EVP_DecryptInit_ex (c, EVP_aes_128_cbc (), NULL, t->client_key, raw + 5) != 1 ||
+      EVP_CIPHER_CTX_set_padding (c, 0) != 1 ||
+      EVP_DecryptUpdate (c, clear, &n, raw + 5 + CBC_BLOCK_LEN, (int) cipher_len) != 1 ||
+      EVP_DecryptFinal_ex (c, clear + n, &fin) != 1 ||
+      (gsize) (n + fin) != cipher_len)
+    goto out;
+
+  pad = clear[cipher_len - 1];
+  if (pad + 1 + CBC_MAC_LEN > cipher_len)
+    goto out;
+  for (gsize i = 0; i <= pad; i++)
+    bad |= clear[cipher_len - 1 - i] ^ (guint8) pad;
+  len = cipher_len - pad - 1 - CBC_MAC_LEN;
+  if (len > out_cap)
+    goto out;
+
+  mac_input = g_malloc (13 + len);
+  for (int i = 0; i < 8; i++)
+    mac_input[i] = (guint8) (t->read_seq >> (56 - 8 * i));
+  memcpy (mac_input + 8, raw, 3);
+  mac_input[11] = (guint8) (len >> 8);
+  mac_input[12] = (guint8) len;
+  memcpy (mac_input + 13, clear, len);
+  if (!HMAC (EVP_sha256 (), t->client_mac, CBC_MAC_LEN,
+             mac_input, 13 + len, mac, &mac_len) ||
+      mac_len != CBC_MAC_LEN)
+    goto out;
+  bad |= CRYPTO_memcmp (mac, clear + len, CBC_MAC_LEN) != 0;
+  if (bad)
+    goto out;
+
+  memcpy (out, clear, len);
+  t->read_seq++;
+  result = (gssize) len;
+
+out:
+  EVP_CIPHER_CTX_free (c);
+  OPENSSL_cleanse (clear, cipher_len);
+  if (mac_input)
+    OPENSSL_cleanse (mac_input, 13 + len);
+  return result;
+}
+
 gssize
 gx_tls_decrypt_record (GxTls *t, const guint8 *raw, gsize raw_len,
                        guint8 *out, gsize out_cap)
@@ -360,6 +449,9 @@ gx_tls_decrypt_record (GxTls *t, const guint8 *raw, gsize raw_len,
     return -1;
 
   body_len = ((gsize) raw[3] << 8) | raw[4];
+  if (t->cbc)
+    return body_len + 5 == raw_len ?
+           decrypt_cbc_record (t, raw, raw_len, out, out_cap) : -1;
   if (body_len + 5 != raw_len ||
       body_len < GCM_EXPLICIT_NONCE_LEN + GCM_TAG_LEN)
     return -1;
@@ -427,6 +519,9 @@ gx_tls_free (GxTls *t)
   if (t->biom)
     BIO_meth_free (t->biom);
   OPENSSL_cleanse (t->psk, sizeof t->psk);
+  OPENSSL_cleanse (t->client_mac, sizeof t->client_mac);
+  OPENSSL_cleanse (t->client_key, sizeof t->client_key);
+  OPENSSL_cleanse (t->server_key, sizeof t->server_key);
   g_free (t->identity);
   g_free (t);
 }

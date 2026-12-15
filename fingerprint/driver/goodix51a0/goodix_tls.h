@@ -39,8 +39,10 @@ typedef struct _GxTls GxTls;
 typedef int (*GxTlsSend) (gpointer user, const guint8 *buf, gsize len);
 typedef int (*GxTlsRecv) (gpointer user, guint8 *buf, gsize cap);
 
+/* fw_14108: use that firmware's handshake, TLS_PSK_WITH_AES_128_CBC_SHA256
+ * without a PSK identity hint. Other firmware keeps GCM with the hint. */
 GxTls *gx_tls_new (const guint8 *psk, gsize psk_len, const gchar *identity,
-                   GxTlsSend send, GxTlsRecv recv, gpointer user);
+                   gboolean fw_14108, GxTlsSend send, GxTlsRecv recv, gpointer user);
 void   gx_tls_free (GxTls *tls);
 
 /* Runs the server side of the TLS 1.2 PSK-GCM handshake. */

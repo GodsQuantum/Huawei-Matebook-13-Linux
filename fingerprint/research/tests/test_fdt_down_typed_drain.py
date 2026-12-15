@@ -46,7 +46,7 @@ typedef int gboolean;
 #define GX_GET_IMAGE_ACK_TIMEOUT_MS 1000
 typedef struct {
   int s3_presleep_deadline_us,timing_scale,irq_fd,desync;
-  int capture_retry_seen, capture_pacing_suppressed;
+  int capture_retry_seen, capture_pacing_suppressed, fw_14108;
   guint8 tls_rx[512];
   int tls_rxlen,tls_rxpos;
 } FpiDeviceGoodix51A0;
@@ -92,7 +92,7 @@ static int gx_read_frame(FpiDeviceGoodix51A0 *d,guint8 *type,
 """ + BLOCK + r"""
 int main(int argc,char **argv)
 {
- if(argc != 3)return 98;
+ if(argc != 4)return 98;
  scenario=atoi(argv[1]);
  if(atoi(argv[2]))setenv("GXFP_FDT_DOWN_TYPED_REPLY_QA","1",1);
  else unsetenv("GXFP_FDT_DOWN_TYPED_REPLY_QA");
@@ -100,6 +100,7 @@ int main(int argc,char **argv)
  else setenv("GXFP_FDT_DOWN_PROOF_QA","1",1);
  FpiDeviceGoodix51A0 dev={0};
  dev.timing_scale=100;
+ dev.fw_14108=atoi(argv[3]);
  const guint8 body[]={0x32};
  int ok=gx_send_plain_drain(&dev,body,sizeof body,NULL,NULL);
  if(ok && dev.desync!=0)return 97;
@@ -120,8 +121,9 @@ class FdtDownTypedReply(unittest.TestCase):
                        check=True,capture_output=True,text=True)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
-    def case(self,scenario,optin):
-        return subprocess.run([str(self.exe),str(scenario),str(int(optin))],
+    def case(self,scenario,optin,fw_14108=False):
+        return subprocess.run([str(self.exe),str(scenario),str(int(optin)),
+                               str(int(fw_14108))],
                               check=False).returncode
     def test_early_ack_and_data_default(self):
         self.assertEqual(self.case(0,False),0)
@@ -145,5 +147,13 @@ class FdtDownTypedReply(unittest.TestCase):
         self.assertEqual(self.case(0,True),0)
     def test_data_without_valid_ack_is_not_proof(self):
         self.assertEqual(self.case(5,True),1)
+    def test_14108_ack_without_report_means_finger_lifted(self):
+        self.assertEqual(self.case(2,False,fw_14108=True),0)
+        self.assertEqual(self.case(2,False,fw_14108=False),1)
+    def test_14108_still_needs_a_valid_ack(self):
+        self.assertEqual(self.case(5,False,fw_14108=True),1)
+        self.assertEqual(self.case(5,True,fw_14108=True),1)
+    def test_14108_ack_and_report_still_pass(self):
+        self.assertEqual(self.case(0,False,fw_14108=True),0)
 
 if __name__=="__main__": unittest.main()

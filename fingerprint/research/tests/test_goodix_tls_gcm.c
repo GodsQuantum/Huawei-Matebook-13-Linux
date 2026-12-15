@@ -180,7 +180,7 @@ int main(void)
     for (size_t i = 0; i < TEST_PAYLOAD_LEN; i++) client.payload[i] = (guint8)(i * 17u + 3u);
     for (size_t i = 0; i < TEST_OVERSIZE_LEN; i++) client.oversized[i] = (guint8)(i * 29u + 7u);
 
-    server = gx_tls_new(client.psk, TEST_PSK_LEN, "Client_identity",
+    server = gx_tls_new(client.psk, TEST_PSK_LEN, "Client_identity", FALSE,
                         transport_send, transport_recv, &fds[0]);
     assert(server != NULL);
     assert(pthread_create(&thread, NULL, client_main, &client) == 0);
