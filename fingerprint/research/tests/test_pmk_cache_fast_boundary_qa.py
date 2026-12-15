@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import re
 import unittest
 s=(Path(__file__).resolve().parents[2]/'driver/goodix51a0/goodix51a0.c').read_text()
 start=s.index('gx_upload_config_and_reqtls (FpiDeviceGoodix51A0 *self')
@@ -15,7 +16,9 @@ class PmkFastBoundary(unittest.TestCase):
   self.assertIn('gx_factory_acquire_staging_pmk (self, allow_cache)',code)
   self.assertIn('gx_gpio_reset (self);',code)
   self.assertIn('gx_read_fw_version_stage2e (self, fw, sizeof fw)',code)
-  self.assertIn('GF_ST411SEC_APP_14115',code)
+  self.assertIn('!gx_firmware_supported (self, fw)',code)
+  start=s.index('gx_firmware_supported (FpiDeviceGoodix51A0 *self'); accepted=s[start:s.index('\n}\n',start)]
+  self.assertEqual(re.findall(r'"(GF_[^"]+)"',accepted),['GF_ST411SEC_APP_14108','GF_ST411SEC_APP_14115'])
  def test_tls_mandatory_for_all_fast_cache_paths(self):
   self.assertIn('gx_target_configure (self)',code)
   self.assertIn('GX_REQTLS',code)

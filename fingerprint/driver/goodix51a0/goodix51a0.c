@@ -89,6 +89,7 @@ struct _FpiDeviceGoodix51A0
   guint8        psk[GOODIX_PSK_LEN];
   gboolean      psk_ready;
   gboolean      psk_from_cache;
+  gboolean      fw_14108;    /* older firmware: readable flash, CBC tunnel */
   struct gxfp_target_calibration target_cal;
   gboolean      have_target_cal;
 
@@ -443,6 +444,17 @@ G_STATIC_ASSERT (GX_GET_IMAGE_NO_REPLY_POLLS == 100);
                 gxfp_parse_ack (scratch, r, body[0], &ack_status) &&
                 gxfp_ack_status_success (ack_status);
 
+              /* 14108 sends the FDT-down report when a finger is on the
+               * sensor, so it can arrive after that command was finished.
+               * It does not answer the current command. */
+              if (self->fw_14108 && body[0] != 0x32u && scratch[0] == 0x32u &&
+                  gxfp_parse_fdt_down_reply (scratch, (gsize) r))
+                {
+                  fp_dbg ("drain cmd=%02x: late FDT-down report ignored",
+                          body[0]);
+                  continue;
+                }
+
               if (fdt_typed_qa)
                 {
                   gboolean good_report =
@@ -530,8 +542,14 @@ G_STATIC_ASSERT (GX_GET_IMAGE_NO_REPLY_POLLS == 100);
        * no subsequent TLS image.  Opt-in: require both plain replies and
        * a validated ACK.  An incomplete 0x32 may already have executed:
        * NEVER replay it or the next image request; recover the whole
-       * transport with the existing bounded strict TLS path. */
-      if (body[0] == 0x32u &&
+       * transport with the existing bounded strict TLS path.
+       *
+       * 14108 only sends the report while a finger is on the sensor.  An ACK
+       * alone then means that the finger was lifted, not that the transport
+       * failed: GET_IMAGE still answers, and the image gates reject an empty
+       * frame.  Measured with no finger: 24 of 24 commands returned only the
+       * ACK, and all 8 captures and the probes after them were normal. */
+      if (body[0] == 0x32u && !(self->fw_14108 && ack_seen) &&
           (fdt_typed_qa ||
            g_strcmp0 (g_getenv ("GXFP_FDT_DOWN_PROOF_QA"), "1") == 0) &&
           (got < expected_plain_replies || !ack_seen ||
@@ -884,6 +902,15 @@ gx_factory_e4_sanity (FpiDeviceGoodix51A0 *self)
   return ok;
 }
 
+/* Only firmware whose complete capture sequence was proven on real hardware.
+ * 14108 takes the same commands and the same configuration as 14115. */
+static gboolean
+gx_firmware_supported (FpiDeviceGoodix51A0 *self, const gchar *fw)
+{
+  self->fw_14108 = g_strcmp0 (fw, "GF_ST411SEC_APP_14108") == 0;
+  return self->fw_14108 || g_strcmp0 (fw, "GF_ST411SEC_APP_14115") == 0;
+}
+
 static void
 gx_pmk_clear (FpiDeviceGoodix51A0 *self)
 {
@@ -1016,6 +1043,43 @@ out:
 }
 
 
+/* Firmware 14108 answers F2 with the real flash contents, so the sensor's own
+ * factory record can be read directly. Read-only, like the 14115 path. */
+static gboolean
+gx_factory_load_flash_pmk (FpiDeviceGoodix51A0 *self)
+{
+  static const guint32 slots[] = { 0x08008000u, 0x08004000u, 0x0800a000u };
+  const guint32 request = GXFP_FACTORY_READ_LEN + 16u; /* Replies run 8 bytes short. */
+  struct gxfp_target_packet packet;
+  guint8 rx[GXFP_MEM_READ_MAX + 16];
+  gboolean ok = FALSE;
+
+  for (guint slot = 0; slot < G_N_ELEMENTS (slots) && !ok; slot++)
+    {
+      int n = 0;
+
+      /* An eight-byte header precedes the record. */
+      if (!gxfp_build_mem_read (slots[slot] + 8u, request, &packet) ||
+          !gx_target_send_ack (self, &packet, GOODIX_CMD_MEM_READ, NULL) ||
+          !gx_target_read_response (self, rx, sizeof rx, &n))
+        continue;
+      if (n < (int) GXFP_FACTORY_READ_LEN + 4 || rx[0] != GOODIX_CMD_MEM_READ ||
+          (rx[1] | rx[2] << 8) + 3 != n ||
+          rx[n - 1] != gxfp_body_checksum (rx, n - 1))
+        continue;
+      ok = gxfp_factory_pmk_decrypt (rx + 3, GXFP_FACTORY_READ_LEN, self->psk);
+    }
+
+  OPENSSL_cleanse (rx, sizeof rx);
+  self->psk_ready = ok;
+  self->psk_from_cache = FALSE;
+  if (ok)
+    fp_info ("GXFP51A0 PMK read from the 14108 factory record; TLS validation pending");
+  else
+    fp_warn ("GXFP51A0 no valid factory record on firmware 14108");
+  return ok;
+}
+
 static gboolean
 gx_factory_acquire_staging_pmk (FpiDeviceGoodix51A0 *self, gboolean allow_cache)
 {
@@ -1042,7 +1106,8 @@ gx_factory_acquire_staging_pmk (FpiDeviceGoodix51A0 *self, gboolean allow_cache)
       fp_info ("GXFP51A0 PMK staging attempt %d/%d after hardware reset",
                attempt, GXFP_PMK_ACQUIRE_ATTEMPTS);
 
-      if (gx_factory_load_staging_pmk (self))
+      if (self->fw_14108 ? gx_factory_load_flash_pmk (self)
+                         : gx_factory_load_staging_pmk (self))
         {
           if (attempt > 1)
             fp_info ("GXFP51A0 PMK staging recovered on attempt %d", attempt);
@@ -1316,7 +1381,7 @@ gx_upload_config_and_reqtls (FpiDeviceGoodix51A0 *self, gboolean allow_cache)
             fp_warn ("GXFP51A0 RESUME_STAGE_QA reset_reason=pmk_post_stage");
           gx_gpio_reset (self);
           if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
-              g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
+              !gx_firmware_supported (self, fw))
             {
               fp_warn ("GXFP51A0 target init failed: post-PMK reset/A8");
               return FALSE;
@@ -1358,8 +1423,10 @@ gx_tls_handshake (FpiDeviceGoodix51A0 *self)
     return FALSE;
   self->tls_rxlen = self->tls_rxpos = 0;
   g_clear_pointer (&self->tls, gx_tls_free);
+  /* Firmware 14108 completes a handshake that carries an identity hint, but
+   * then answers GET_IMAGE with another TLS request instead of an image. */
   self->tls = gx_tls_new (self->psk, GOODIX_PSK_LEN, GOODIX_TLS_IDENTITY,
-                          gx_bio_send, gx_bio_recv, self);
+                          self->fw_14108, gx_bio_send, gx_bio_recv, self);
   if (!self->tls)
     {
       fp_warn ("cannot set up the TLS channel");
@@ -1781,6 +1848,14 @@ gx_fdt_probe_ex (FpiDeviceGoodix51A0 *self,
         goto retry;
 
       n = gx_read_frame (self, &ty, rx, sizeof rx);
+      if (self->fw_14108 && n > 0 && ty == GOODIX_PKT_PLAIN && rx[0] == 0x32u &&
+          gxfp_parse_fdt_down_reply (rx, (size_t) n))
+        {
+          /* Late FDT-down report, see gx_send_plain_drain(). */
+          if (gx51_wait_irq_gpio48 (self->irq_fd, GX_FDT_IRQ_TIMEOUT_MS) < 0)
+            goto retry;
+          n = gx_read_frame (self, &ty, rx, sizeof rx);
+        }
       if (n <= 0 || ty != GOODIX_PKT_PLAIN ||
           !gxfp_parse_ack (rx, (size_t) n, 0x36u, &ack_status) ||
           !gxfp_ack_status_success (ack_status))
@@ -2308,7 +2383,7 @@ gx_tls_session (FpiDeviceGoodix51A0 *self)
           }
 
         if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
-            g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
+            !gx_firmware_supported (self, fw))
           {
             fp_warn ("GXFP51A0 TLS retry reset/A8 failed");
             break;
@@ -3143,7 +3218,7 @@ gx_recover_capture_context (FpiDeviceGoodix51A0 *self)
   fp_warn ("GXFP51A0 RESET_TRACE transport reopened after detached GPIO264 reset");
 
   if (!gx_read_fw_version_stage2e (self, fw, sizeof fw) ||
-      g_strcmp0 (fw, "GF_ST411SEC_APP_14115") != 0)
+      !gx_firmware_supported (self, fw))
     {
       fp_warn ("GXFP51A0 capture-context recovery could not re-establish the firmware boundary");
       return FALSE;
@@ -5397,14 +5472,22 @@ gx_cold_prepare (FpiDeviceGoodix51A0 *self)
   qa_stage = stage_qa ? g_get_monotonic_time () : 0;
 
   if (gx_read_fw_version (self, fw, sizeof fw))
-    fp_info ("GXFP51A0 firmware: %s", fw);
+    {
+      fp_info ("GXFP51A0 firmware: %s", fw);
+      if (!gx_firmware_supported (self, fw))
+        {
+          fp_warn ("GXFP51A0 firmware %s is not supported; leaving the sensor alone", fw);
+          return FALSE;
+        }
+    }
   else
     {
       fp_info ("GXFP51A0: three A8 attempts silent; applying common-init reset fallback");
       if (stage_qa)
         fp_warn ("GXFP51A0 RESUME_STAGE_QA reset_reason=fw_version_silent");
       gx_gpio_reset (self);
-      if (gx_read_fw_version_once (self, fw, sizeof fw))
+      if (gx_read_fw_version_once (self, fw, sizeof fw) &&
+          gx_firmware_supported (self, fw))
         fp_info ("GXFP51A0 firmware after reset fallback: %s", fw);
       else
         fp_warn ("GXFP51A0: no A8 firmware response after final fallback");
