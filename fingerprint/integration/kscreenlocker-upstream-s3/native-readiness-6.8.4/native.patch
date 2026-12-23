@@ -1,0 +1,1145 @@
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/autotests/CMakeLists.txt kscreenlocker-6.8.4/autotests/CMakeLists.txt
+--- pristine/kscreenlocker-6.8.4/autotests/CMakeLists.txt	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/autotests/CMakeLists.txt	2026-12-23 22:14:48.337189606 +0100
+@@ -28,6 +28,7 @@
+ # PamTest
+ #######################################
+ 
++find_package(PkgConfig REQUIRED)
+ pkg_search_module(PamWrapper REQUIRED pam_wrapper>=1.1.6)
+ pkg_get_variable(PamWrapperModuleDir pam_wrapper "modules")
+ # We use a different target dir so we can QFINDTESTDATA the two dirs separately
+@@ -43,3 +44,27 @@
+ )
+ set_tests_properties(ksmserver-pamTest PROPERTIES ENVIRONMENT "${ksmserver-pamTest-environment}")
+ ecm_mark_as_test(pamTest)
++
++
++# Exercise the real worker through private pam_wrapper services.
++configure_file(data/test_service.in services/${KSCREENLOCKER_PAM_PASSWORD_SERVICE})
++add_library(pam_attempt_probe MODULE pam_attempt_probe.c)
++target_link_libraries(pam_attempt_probe PRIVATE ${PAM_LIBRARIES})
++file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/services/${KSCREENLOCKER_PAM_FINGERPRINT_SERVICE}"
++    CONTENT "auth optional $<TARGET_FILE:pam_attempt_probe>\nauth required ${PamWrapperModuleDir}/pam_matrix.so\n")
++foreach(result timeout unavailable)
++    configure_file(data/test_service.in "${result}/${KSCREENLOCKER_PAM_PASSWORD_SERVICE}")
++    configure_file(data/test_service.in "${result}/${KSCREENLOCKER_PAM_SMARTCARD_SERVICE}")
++    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${result}/${KSCREENLOCKER_PAM_FINGERPRINT_SERVICE}"
++        CONTENT "auth required $<TARGET_FILE:pam_attempt_probe> ${result}\n")
++endforeach()
++add_executable(pamReadinessTest pamreadinesstest.cpp)
++add_dependencies(pamReadinessTest kscreenlocker_worker pam_attempt_probe)
++target_link_libraries(pamReadinessTest Qt::Test Qt::Quick kscreenlocker_authenticator)
++target_compile_definitions(pamReadinessTest PRIVATE
++    BUILT_WORKER="$<TARGET_FILE:kscreenlocker_worker>"
++    TEST_SERVICES="${CMAKE_CURRENT_BINARY_DIR}/services"
++    TEST_PASSWORD_DB="${CMAKE_CURRENT_SOURCE_DIR}/data/test_db")
++add_test(NAME ksmserver-pamReadinessTest COMMAND pamReadinessTest)
++set_tests_properties(ksmserver-pamReadinessTest PROPERTIES ENVIRONMENT "${ksmserver-pamTest-environment};QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
++ecm_mark_as_test(pamReadinessTest)
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/autotests/pam_attempt_probe.c kscreenlocker-6.8.4/autotests/pam_attempt_probe.c
+--- pristine/kscreenlocker-6.8.4/autotests/pam_attempt_probe.c	1970-01-01 01:00:00.000000000 +0100
++++ kscreenlocker-6.8.4/autotests/pam_attempt_probe.c	2026-12-23 22:14:48.337336785 +0100
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Test-only module. It reports entry into a conversation and never authenticates anyone.
++#include <security/pam_ext.h>
++#include <security/pam_modules.h>
++#include <string.h>
++#include <time.h>
++
++#define EXPORTED __attribute__((visibility("default")))
++
++EXPORTED int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
++{
++    (void)flags;
++    if (pam_info(pamh, "readiness-test-attempt") != PAM_SUCCESS) {
++        return PAM_SYSTEM_ERR;
++    }
++    if (argc == 0) {
++        return PAM_IGNORE;
++    }
++    if (strcmp(argv[0], "timeout") == 0) {
++        const struct timespec verification = {0, 300 * 1000 * 1000};
++        nanosleep(&verification, NULL);
++    }
++    return PAM_AUTHINFO_UNAVAIL;
++}
++
++EXPORTED int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv)
++{
++    (void)pamh;
++    (void)flags;
++    (void)argc;
++    (void)argv;
++    return PAM_IGNORE;
++}
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/autotests/pamreadinesstest.cpp kscreenlocker-6.8.4/autotests/pamreadinesstest.cpp
+--- pristine/kscreenlocker-6.8.4/autotests/pamreadinesstest.cpp	1970-01-01 01:00:00.000000000 +0100
++++ kscreenlocker-6.8.4/autotests/pamreadinesstest.cpp	2026-12-23 22:14:48.342850093 +0100
+@@ -0,0 +1,428 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include <KLibexec>
++#include <QDir>
++#include <QQmlContext>
++#include <QQuickItem>
++#include <QFile>
++#include <QFileInfo>
++#include <QSignalSpy>
++#include <QTemporaryDir>
++#include <QTest>
++
++#include "../greeter/lockviews.h"
++
++using namespace Qt::StringLiterals;
++
++class PamReadinessTest : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void initTestCase()
++    {
++        QVERIFY(qgetenv("LD_PRELOAD").contains("libpam_wrapper.so"));
++        QVERIFY(m_home.isValid());
++        QVERIFY(QFileInfo(QStringLiteral(BUILT_WORKER)).isExecutable());
++        QCOMPARE(QFileInfo(KLibexec::path(u"kscreenlocker_worker"_s)).canonicalFilePath(), QFileInfo(QStringLiteral(BUILT_WORKER)).canonicalFilePath());
++        QVERIFY(QFileInfo(QStringLiteral(TEST_PASSWORD_DB)).isFile());
++        QVERIFY(QFileInfo(QStringLiteral(TEST_SERVICES) + u"/test_service").isFile());
++        qputenv("XDG_CONFIG_HOME", m_home.filePath(u"config"_s).toUtf8());
++        qputenv("XDG_CONFIG_DIRS", m_home.filePath(u"config"_s).toUtf8());
++        qputenv("XDG_STATE_HOME", m_home.filePath(u"state"_s).toUtf8());
++        const auto configDir = m_home.filePath(u"config"_s);
++        QVERIFY(QDir().mkpath(configDir));
++        QFile config(configDir + u"/kscreenlockerrc");
++        QVERIFY(config.open(QIODevice::WriteOnly));
++        QVERIFY(config.write("[Authenticators]\nSmartcard=true\n") > 0);
++        config.close();
++        qputenv("PAM_WRAPPER", "1");
++        qputenv("PAM_WRAPPER_SERVICE_DIR", TEST_SERVICES);
++        qputenv("PAM_MATRIX_PASSWD", TEST_PASSWORD_DB);
++    }
++
++    void init()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", TEST_SERVICES);
++    }
++
++    void earlyStartOnce()
++    {
++        PamAuthenticator auth(u"test_service"_s, u"test_user"_s);
++        QSignalSpy prompts(&auth, &PamAuthenticator::promptForSecret);
++        QSignalSpy success(&auth, &PamAuthenticator::succeeded);
++        QVERIFY(!auth.property("ready").toBool());
++        auth.tryUnlock();
++        QTRY_COMPARE_WITH_TIMEOUT(prompts.count(), 1, 1500);
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++        QCOMPARE(prompts.count(), 1);
++    }
++
++    void cancelBeforeReady()
++    {
++        PamAuthenticator auth(u"test_service"_s, u"test_user"_s);
++        QSignalSpy prompts(&auth, &PamAuthenticator::promptForSecret);
++        auth.tryUnlock();
++        auth.cancel();
++        QTRY_VERIFY(auth.property("ready").toBool());
++        QTest::qWait(200);
++        QCOMPARE(prompts.count(), 0);
++        auth.tryUnlock();
++        QTRY_COMPARE(prompts.count(), 1);
++    }
++
++    void duplicateStartDuringPrompt()
++    {
++        PamAuthenticator auth(u"test_service"_s, u"test_user"_s);
++        QSignalSpy prompts(&auth, &PamAuthenticator::promptForSecret);
++        QSignalSpy failure(&auth, &PamAuthenticator::failed);
++        QSignalSpy success(&auth, &PamAuthenticator::succeeded);
++        QTRY_VERIFY(auth.property("ready").toBool());
++        auth.tryUnlock();
++        QTRY_COMPARE(prompts.count(), 1);
++        QSignalSpy busy(&auth, &PamAuthenticator::busyChanged);
++        auth.tryUnlock();
++        QCOMPARE(busy.count(), 0);
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++        QTest::qWait(200);
++        QCOMPARE(prompts.count(), 1);
++        QCOMPARE(failure.count(), 0);
++    }
++
++    void stopWhilePrompting()
++    {
++        PamAuthenticator auth(u"test_service"_s, u"test_user"_s);
++        QSignalSpy prompts(&auth, &PamAuthenticator::promptForSecret);
++        QSignalSpy success(&auth, &PamAuthenticator::succeeded);
++        QSignalSpy failure(&auth, &PamAuthenticator::failed);
++        QTRY_VERIFY(auth.property("ready").toBool());
++        auth.tryUnlock();
++        QTRY_COMPARE(prompts.count(), 1);
++        auth.cancel();
++        QTest::qWait(200);
++        QCOMPARE(prompts.count(), 1);
++        QCOMPARE(failure.count(), 0);
++        QCOMPARE(success.count(), 0);
++        auth.tryUnlock();
++        QTRY_COMPARE_WITH_TIMEOUT(prompts.count(), 2, 1500);
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++    }
++
++    void passwordWhileFingerprintPending()
++    {
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy finger(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy success(&auth, &PamAuthenticators::succeeded);
++        QSignalSpy failures(&auth, &PamAuthenticators::failed);
++        auth.startAuthenticating();
++        QTRY_COMPARE_WITH_TIMEOUT(finger.count(), 1, 1500);
++        auto *reader = finger.first().at(1).value<PamAuthenticator *>();
++        QVERIFY(reader);
++        QTRY_VERIFY(!reader->getPromptForSecret().isEmpty());
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        QVERIFY(!auth.isUnlocked());
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++        QVERIFY(auth.isUnlocked());
++        auth.startAuthenticating(); // A late theme heartbeat.
++        QTest::qWait(200);
++        QCOMPARE(finger.count(), 1);
++        QCOMPARE(failures.count(), 0);
++        QCOMPARE(success.count(), 1);
++        QVERIFY(!reader->isBusy());
++        QVERIFY(reader->getPromptForSecret().isEmpty());
++    }
++
++    void deferredCreationAfterStop()
++    {
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy finger(&auth, &PamAuthenticators::noninteractiveInfo);
++        auth.startAuthenticating();
++        auth.stopAuthenticating();
++        QCoreApplication::sendPostedEvents(&auth, QEvent::MetaCall);
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        QTest::qWait(200);
++        QVERIFY(auth.promptForSecret().isEmpty());
++        QCOMPARE(finger.count(), 0);
++        auth.startAuthenticating();
++        QTRY_COMPARE(finger.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++    }
++
++    void graceBlocksDeferredStart()
++    {
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy finger(&auth, &PamAuthenticators::noninteractiveInfo);
++        auth.setGraceLocked(true);
++        auth.startAuthenticating();
++        QCoreApplication::sendPostedEvents(&auth, QEvent::MetaCall);
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        QTest::qWait(200);
++        QCOMPARE(finger.count(), 0);
++        QVERIFY(auth.promptForSecret().isEmpty());
++        auth.setGraceLocked(false);
++        auth.startAuthenticating();
++        QTRY_COMPARE(finger.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++    }
++
++    void fingerprintTimeoutRearms()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", QFileInfo(QStringLiteral(TEST_SERVICES)).dir().filePath(u"timeout"_s).toUtf8());
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        auth.startAuthenticating();
++        QTRY_VERIFY_WITH_TIMEOUT(attempts.count() >= 2, 2000);
++        auto *reader = attempts.first().at(1).value<PamAuthenticator *>();
++        QVERIFY(reader);
++        // Suspiciously fast repeated failures still trip the existing breaker.
++        QTRY_VERIFY_WITH_TIMEOUT(!reader->isAvailable(), 4500);
++        const auto stopped = attempts.count();
++        auth.startAuthenticating();
++        QTest::qWait(500);
++        QCOMPARE(attempts.count(), stopped);
++    }
++
++    void stopDuringFingerprintRetry()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", QFileInfo(QStringLiteral(TEST_SERVICES)).dir().filePath(u"timeout"_s).toUtf8());
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        auth.startAuthenticating();
++        QTRY_VERIFY_WITH_TIMEOUT(attempts.count() >= 2, 2000);
++        auth.stopAuthenticating();
++        const auto stopped = attempts.count();
++        QTest::qWait(500);
++        QCOMPARE(attempts.count(), stopped);
++        QVERIFY(!auth.isUnlocked());
++    }
++
++    void switchMethodDuringFingerprintTimeout()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", QFileInfo(QStringLiteral(TEST_SERVICES)).dir().filePath(u"timeout"_s).toUtf8());
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy failures(&auth, &PamAuthenticators::failed);
++        auth.startAuthenticating();
++        QTRY_COMPARE(attempts.count(), 1);
++        QVERIFY(auth.setProperty("authenticator", QVariant::fromValue(PamAuthenticators::Authenticator::Smartcard)));
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        QTRY_VERIFY(failures.count() >= 1);
++        QTest::qWait(400);
++        QCOMPARE(attempts.count(), 1);
++    }
++
++    void passwordSuccessDuringFingerprintTimeout()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", QFileInfo(QStringLiteral(TEST_SERVICES)).dir().filePath(u"timeout"_s).toUtf8());
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy success(&auth, &PamAuthenticators::succeeded);
++        auth.startAuthenticating();
++        QTRY_COMPARE(attempts.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++        QTest::qWait(500);
++        QCOMPARE(attempts.count(), 1);
++        QVERIFY(auth.isUnlocked());
++    }
++
++    void viewLifecycle()
++    {
++        QTemporaryDir dir;
++        QVERIFY(dir.isValid());
++        QFile theme(dir.filePath(u"Lock.qml"_s));
++        QVERIFY(theme.open(QIODevice::WriteOnly));
++        const auto size = theme.write(R"(
++            import QtQuick
++            Item {
++                property int accepted: 0
++                Connections {
++                    target: authenticator
++                    function onSucceeded() { accepted++ }
++                }
++            }
++        )");
++        QVERIFY(size > 0);
++        theme.close();
++
++        PamAuthenticators auth(u"test_user"_s);
++        LockViews views(auth);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        auto show = [&]() {
++            auto view = std::make_unique<QQuickView>();
++            view->rootContext()->setContextProperty(u"authenticator"_s, &auth);
++            view->setSource(QUrl::fromLocalFile(theme.fileName()));
++            if (view->status() == QQuickView::Ready) {
++                views.add(view.get());
++            }
++            return view;
++        };
++        views.setLocked(true);
++        auth.startAuthenticating(); // A theme request while no view can receive a success.
++        QCoreApplication::sendPostedEvents(&auth, QEvent::MetaCall);
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        QTest::qWait(150);
++        QCOMPARE(attempts.count(), 0);
++
++        auto first = show();
++        QCOMPARE(first->status(), QQuickView::Ready);
++        QTRY_COMPARE(attempts.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auto second = show();
++        QCOMPARE(second->status(), QQuickView::Ready);
++        views.remove(first.get());
++        first.reset();
++        QCOMPARE(auth.state(), PamAuthenticators::Authenticating);
++        QCOMPARE(attempts.count(), 1);
++        views.remove(second.get());
++        second.reset();
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        auth.startAuthenticating();
++        QTest::qWait(150);
++        QCOMPARE(attempts.count(), 1);
++        QVERIFY(!auth.isUnlocked());
++
++        auto restored = show();
++        QCOMPARE(restored->status(), QQuickView::Ready);
++        QTRY_COMPARE(attempts.count(), 2);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auth.respond("my_password");
++        QTRY_COMPARE(restored->rootObject()->property("accepted").toInt(), 1);
++        views.remove(restored.get());
++        restored.reset();
++        QVERIFY(!auth.isUnlocked()); // An unconfirmed success belonged to the removed view.
++        auto fresh = show();
++        QCOMPARE(fresh->status(), QQuickView::Ready);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        QCOMPARE(fresh->rootObject()->property("accepted").toInt(), 0);
++    }
++
++    void deepSleepRearmsWithoutBypassingPassword()
++    {
++        QTemporaryDir dir;
++        QVERIFY(dir.isValid());
++        QFile theme(dir.filePath(u"SleepLock.qml"_s));
++        QVERIFY(theme.open(QIODevice::WriteOnly));
++        QVERIFY(theme.write(R"QML(import QtQuick
++Item { property bool visibleResult: false }
++)QML") > 0);
++        theme.close();
++
++        PamAuthenticators auth(u"test_user"_s);
++        LockViews views(auth);
++        auto screen = std::make_unique<QQuickView>();
++        screen->setSource(QUrl::fromLocalFile(theme.fileName()));
++        QCOMPARE(screen->status(), QQuickView::Ready);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy success(&auth, &PamAuthenticators::succeeded);
++        views.setLocked(true);
++        views.add(screen.get());
++        QTRY_COMPARE(attempts.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++
++        // Sleep cancels BOTH methods before the kernel stops making progress.
++        views.prepareForSleep(true);
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        QCOMPARE(auth.promptForSecret(), QString());
++        QTest::qWait(100);
++        QCOMPARE(attempts.count(), 1);
++        // Awake re-arms a single new PAM worker; password remains usable.
++        views.prepareForSleep(false);
++        QTRY_COMPARE(attempts.count(), 2);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++        QVERIFY(auth.isUnlocked());
++        views.prepareForSleep(false);
++        QTest::qWait(150);
++        QCOMPARE(attempts.count(), 2);
++        views.remove(screen.get());
++    }
++
++    void resumeAfterMissedSleepSignal()
++    {
++        QTemporaryDir dir;
++        QVERIFY(dir.isValid());
++        QFile theme(dir.filePath(u"MissedSleep.qml"_s));
++        QVERIFY(theme.open(QIODevice::WriteOnly));
++        QVERIFY(theme.write(R"QML(import QtQuick
++Item {}
++)QML") > 0);
++        theme.close();
++
++        PamAuthenticators auth(u"test_user"_s);
++        LockViews views(auth);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        views.prepareForSleep(false); // No usable lock view: do not start PAM.
++        QCOMPARE(attempts.count(), 0);
++        auto screen = std::make_unique<QQuickView>();
++        screen->setSource(QUrl::fromLocalFile(theme.fileName()));
++        QCOMPARE(screen->status(), QQuickView::Ready);
++        views.setLocked(true);
++        views.add(screen.get());
++        QTRY_COMPARE(attempts.count(), 1);
++        // The greeter may have started *during* suspend and missed the true signal.
++        const QString passwordPrompt = auth.promptForSecret();
++        QVERIFY(!passwordPrompt.isEmpty());
++        views.prepareForSleep(false);
++        QTRY_COMPARE(attempts.count(), 2);
++        // The existing password conversation must not be cancelled on wake.
++        QCOMPARE(auth.promptForSecret(), passwordPrompt);
++        auth.respond("my_password");
++        QTRY_VERIFY(auth.isUnlocked());
++        views.remove(screen.get());
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        views.prepareForSleep(false); // No view, no new attempt.
++        QTest::qWait(150);
++        QCOMPARE(attempts.count(), 2);
++    }
++
++    void graceAfterPasswordFailure()
++    {
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy failed(&auth, &PamAuthenticators::failed);
++        auth.startAuthenticating();
++        QTRY_COMPARE(attempts.count(), 1);
++        auto *reader = attempts.first().at(1).value<PamAuthenticator *>();
++        QVERIFY(reader);
++        QTRY_VERIFY(!reader->getPromptForSecret().isEmpty());
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auth.respond("wrong");
++        QTRY_VERIFY(!failed.isEmpty());
++        QCOMPARE(auth.state(), PamAuthenticators::Idle);
++        auth.setGraceLocked(true);
++        QVERIFY(reader->getPromptForSecret().isEmpty());
++        QVERIFY(!auth.isUnlocked());
++    }
++
++    void unavailableFingerprintStaysIdle()
++    {
++        qputenv("PAM_WRAPPER_SERVICE_DIR", QFileInfo(QStringLiteral(TEST_SERVICES)).dir().filePath(u"unavailable"_s).toUtf8());
++        PamAuthenticators auth(u"test_user"_s);
++        QSignalSpy attempts(&auth, &PamAuthenticators::noninteractiveInfo);
++        QSignalSpy success(&auth, &PamAuthenticators::succeeded);
++        auth.startAuthenticating();
++        QTRY_COMPARE(attempts.count(), 1);
++        auto *reader = attempts.first().at(1).value<PamAuthenticator *>();
++        QVERIFY(reader);
++        QTRY_VERIFY(!reader->isAvailable());
++        auth.startAuthenticating();
++        QTest::qWait(400);
++        QCOMPARE(attempts.count(), 1);
++        QTRY_VERIFY(!auth.promptForSecret().isEmpty());
++        auth.respond("my_password");
++        QTRY_COMPARE(success.count(), 1);
++    }
++
++private:
++    QTemporaryDir m_home;
++};
++
++QTEST_MAIN(PamReadinessTest)
++#include "pamreadinesstest.moc"
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/greeterapp.cpp kscreenlocker-6.8.4/greeter/greeterapp.cpp
+--- pristine/kscreenlocker-6.8.4/greeter/greeterapp.cpp	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/greeterapp.cpp	2026-12-23 22:14:48.340395647 +0100
+@@ -156,6 +156,8 @@
+ // App
+ UnlockApp::UnlockApp(int &argc, char **argv)
+     : QGuiApplication(argc, argv)
++    , m_authenticators(new PamAuthenticators(KUser().loginName(), this))
++    , m_views(*m_authenticators)
+     , m_delayedLockTimer(nullptr)
+     , m_testing(false)
+     , m_immediateLock(false)
+@@ -167,8 +169,6 @@
+ {
+     KLocalization::setupLocalizedContext(m_engine.get());
+ 
+-    m_authenticators = new PamAuthenticators(KUser().loginName(), this);
+-
+     auto state = m_engine->singletonInstance<LockscreenState *>("org.kde.kscreenlocker", "LockscreenState");
+     state->init(this);
+ 
+@@ -179,12 +179,12 @@
+ {
+     // workaround QTBUG-55460
+     // will be fixed when themes port to QQC2
+-    for (auto view : std::as_const(m_views)) {
++    for (auto view : m_views.items()) {
+         if (QQuickItem *focusItem = view->activeFocusItem()) {
+             focusItem->setFocus(false);
+         }
+     }
+-    qDeleteAll(m_views);
++    qDeleteAll(m_views.items());
+ }
+ 
+ void UnlockApp::initialize()
+@@ -212,24 +212,39 @@
+                                           SLOT(osdProgress(QString, int, int, QString)));
+     QDBusConnection::sessionBus()
+         .connect(s_plasmaShellService, s_osdServicePath, s_osdServiceInterface, QStringLiteral("osdText"), this, SLOT(osdText(QString, QString)));
++    // A greeter created as suspend begins can live for the whole deep-S3 interval.
++    // Re-establish native PAM authentication on resume; no separate daemon or hook.
++    if (!QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
++                                              QStringLiteral("/org/freedesktop/login1"),
++                                              QStringLiteral("org.freedesktop.login1.Manager"),
++                                              QStringLiteral("PrepareForSleep"),
++                                              this,
++                                              SLOT(prepareForSleep(bool)))) {
++        qCWarning(KSCREENLOCKER_GREET) << "login1 PrepareForSleep subscription unavailable; suspend authentication recovery disabled";
++    }
++}
++
++void UnlockApp::prepareForSleep(bool sleeping)
++{
++    m_views.prepareForSleep(sleeping);
+ }
+ 
+ QWindow *UnlockApp::getActiveScreen()
+ {
+     QWindow *activeScreen = nullptr;
+ 
+-    if (m_views.isEmpty()) {
++    if (m_views.items().isEmpty()) {
+         return activeScreen;
+     }
+ 
+-    for (QQuickView *view : std::as_const(m_views)) {
++    for (QQuickView *view : m_views.items()) {
+         if (view->geometry().contains(QCursor::pos())) {
+             activeScreen = view;
+             break;
+         }
+     }
+     if (!activeScreen) {
+-        activeScreen = m_views.first();
++        activeScreen = m_views.items().first();
+     }
+ 
+     return activeScreen;
+@@ -265,8 +280,15 @@
+     return qobject_cast<QQuickItem *>(obj);
+ }
+ 
++bool UnlockApp::isLocked() const
++{
++    return m_immediateLock || (!m_noLock && !m_delayedLockTimer);
++}
++
+ void UnlockApp::initialViewSetup()
+ {
++    m_views.setLocked(isLocked());
++
+     for (QScreen *screen : screens()) {
+         handleScreen(screen);
+     }
+@@ -275,16 +297,18 @@
+ 
+ void UnlockApp::handleScreen(QScreen *screen)
+ {
+-    if (screen->geometry().isNull()) {
++    if (screen->geometry().isEmpty()) {
++        // A placeholder screen can acquire valid geometry without another screenAdded.
++        connect(screen, &QScreen::geometryChanged, this, [this, screen] { handleScreen(screen); }, Qt::SingleShotConnection);
+         return;
+     }
+     auto *view = createViewForScreen(screen);
+-    m_views << view;
++    m_views.add(view);
+     connect(this, &QGuiApplication::screenRemoved, view, [this, view, screen](QScreen *removedScreen) {
+         if (removedScreen != screen) {
+             return;
+         }
+-        m_views.removeOne(view);
++        m_views.remove(view);
+         delete view;
+     });
+ }
+@@ -298,8 +322,9 @@
+     view->setScreen(screen);
+     view->setGeometry(screen->geometry());
+ 
+-    connect(screen, &QScreen::geometryChanged, view, [view](const QRect &geo) {
++    connect(screen, &QScreen::geometryChanged, view, [this, view](const QRect &geo) {
+         view->setGeometry(geo);
++        m_views.update();
+     });
+ 
+     auto oldFactory = view->engine()->networkAccessManagerFactory();
+@@ -396,7 +421,7 @@
+     }
+ 
+     QQmlProperty lockProperty(view->rootObject(), QStringLiteral("locked"));
+-    lockProperty.write(m_immediateLock || (!m_noLock && !m_delayedLockTimer));
++    lockProperty.write(isLocked());
+ 
+     // verify that the engine's controller didn't change
+     Q_ASSERT(dynamic_cast<NoAccessNetworkAccessManagerFactory *>(view->engine()->networkAccessManagerFactory()));
+@@ -453,7 +478,7 @@
+     }
+     // this loop is required to make the qml/graphicsscene properly handle the shared keyboard input
+     // ie. "type something into the box of every greeter"
+-    for (QQuickView *view : std::as_const(m_views)) {
++    for (QQuickView *view : m_views.items()) {
+         if (!m_testing) {
+             view->setKeyboardGrabEnabled(true); // TODO - check whether this still works in master!
+         }
+@@ -468,15 +493,14 @@
+ 
+ void UnlockApp::graceLockEnded()
+ {
+-    m_authenticators->setGraceLocked(false);
+-
+     delete m_delayedLockTimer;
+     m_delayedLockTimer = nullptr;
+ 
+-    for (QQuickView *view : std::as_const(m_views)) {
++    for (QQuickView *view : m_views.items()) {
+         QQmlProperty lockProperty(view->rootObject(), QStringLiteral("locked"));
+         lockProperty.write(true);
+     }
++    m_views.setLocked(isLocked());
+ }
+ 
+ void UnlockApp::setTesting(bool enable)
+@@ -484,16 +508,16 @@
+     qCDebug(KSCREENLOCKER_GREET) << "Testing mode enabled:" << enable;
+ 
+     m_testing = enable;
+-    if (m_views.isEmpty()) {
++    if (m_views.items().isEmpty()) {
+         return;
+     }
+     if (enable) {
+         // remove bypass window manager hint
+-        for (QQuickView *view : std::as_const(m_views)) {
++        for (QQuickView *view : m_views.items()) {
+             view->setFlags(view->flags() & ~Qt::X11BypassWindowManagerHint);
+         }
+     } else {
+-        for (QQuickView *view : std::as_const(m_views)) {
++        for (QQuickView *view : m_views.items()) {
+             view->setFlags(view->flags() | Qt::X11BypassWindowManagerHint);
+         }
+     }
+@@ -534,7 +558,7 @@
+ bool UnlockApp::eventFilter(QObject *obj, QEvent *event)
+ {
+     if (event->type() == QEvent::Enter) {
+-        if (m_views.contains(obj)) {
++        if (m_views.items().contains(obj)) {
+             Q_EMIT viewEntered(qobject_cast<QQuickView *>(obj));
+         }
+         return false;
+@@ -569,7 +593,7 @@
+     if (milliseconds < 0 || m_delayedLockTimer || m_noLock || m_immediateLock) {
+         return;
+     }
+-    m_authenticators->setGraceLocked(true);
++    m_views.setLocked(false);
+     m_delayedLockTimer = new QTimer(this);
+     m_delayedLockTimer->setSingleShot(true);
+     connect(m_delayedLockTimer, &QTimer::timeout, this, &UnlockApp::graceLockEnded);
+@@ -583,7 +607,7 @@
+ 
+ void UnlockApp::osdProgress(const QString &icon, int percent, int maximumPercent, const QString &additionalText)
+ {
+-    for (auto v : std::as_const(m_views)) {
++    for (auto v : m_views.items()) {
+         auto osd = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("onScreenDisplay"));
+         if (!osd) {
+             continue;
+@@ -600,7 +624,7 @@
+ 
+ void UnlockApp::osdText(const QString &icon, const QString &additionalText)
+ {
+-    for (auto v : std::as_const(m_views)) {
++    for (auto v : m_views.items()) {
+         auto osd = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("onScreenDisplay"));
+         if (!osd) {
+             continue;
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/greeterapp.h kscreenlocker-6.8.4/greeter/greeterapp.h
+--- pristine/kscreenlocker-6.8.4/greeter/greeterapp.h	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/greeterapp.h	2026-12-23 22:14:48.340980009 +0100
+@@ -5,6 +5,8 @@
+ */
+ #pragma once
+ 
++#include "lockviews.h"
++
+ #include <KPackage/PackageStructure>
+ #include <QGuiApplication>
+ #include <QQuickView>
+@@ -67,20 +69,22 @@
+     void getFocus();
+     void markViewsAsVisible(QQuickItem *view);
+     void graceLockEnded();
++    void prepareForSleep(bool sleeping);
+ 
+ private:
+     void initialize();
++    bool isLocked() const;
+     QQuickItem *loadWallpaperPlugin(QObject *parent, int width, int height, KConfigPropertyMap *config);
+     void screenGeometryChanged(QScreen *screen, const QRect &geo);
+     QWindow *getActiveScreen();
+ 
+     QString m_packageName;
+     QUrl m_mainQmlPath;
+-    QList<QQuickView *> m_views;
++    PamAuthenticators *m_authenticators;
++    LockViews m_views;
+     QTimer *m_delayedLockTimer;
+     bool m_testing;
+     bool m_immediateLock;
+-    PamAuthenticators *m_authenticators;
+     int m_graceTime;
+     bool m_noLock;
+ 
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/lockviews.h kscreenlocker-6.8.4/greeter/lockviews.h
+--- pristine/kscreenlocker-6.8.4/greeter/lockviews.h	1970-01-01 01:00:00.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/lockviews.h	2026-12-23 22:14:48.339066372 +0100
+@@ -0,0 +1,86 @@
++// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
++#pragma once
++
++#include "pamauthenticators.h"
++
++#include <QQuickView>
++#include <QScreen>
++#include <algorithm>
++
++// A success is delivered to the theme's Connections. Only a completed view can consume it.
++class LockViews
++{
++public:
++    explicit LockViews(PamAuthenticators &auth)
++        : m_auth(auth)
++    {
++        m_auth.setGraceLocked(true);
++    }
++
++    const QList<QQuickView *> &items() const
++    {
++        return m_views;
++    }
++
++    void add(QQuickView *view)
++    {
++        m_views.append(view);
++        update();
++    }
++
++    void remove(QQuickView *view)
++    {
++        m_views.removeOne(view);
++        update();
++    }
++
++    void setLocked(bool locked)
++    {
++        m_locked = locked;
++        update();
++    }
++
++    // Called by the native login1 PrepareForSleep event, not by a polling timer.
++    // Wake may arrive without its matching sleep event if the greeter started
++    // while the machine was already suspending.
++    void prepareForSleep(bool sleeping)
++    {
++        if (sleeping) {
++            m_sleeping = true;
++            update();
++            return;
++        }
++
++        const bool wasSleeping = m_sleeping;
++        m_sleeping = false;
++        if (!wasSleeping && m_allowed) {
++            // The same greeter may have spent an hour suspended with stale PAM workers.
++            // Recreate them only while a valid, locked view can consume success.
++            m_auth.resumeFingerprintAfterSleep();
++        } else {
++            update();
++        }
++    }
++
++    void update()
++    {
++        const bool allowed = m_locked && !m_sleeping && std::ranges::any_of(m_views, [](const QQuickView *view) {
++            return view->screen() && !view->screen()->geometry().isEmpty();
++        });
++        if (m_allowed == allowed) {
++            return;
++        }
++        m_allowed = allowed;
++        m_auth.setGraceLocked(!allowed);
++        if (allowed) {
++            m_auth.startAuthenticating();
++        }
++    }
++
++private:
++    QList<QQuickView *> m_views;
++    PamAuthenticators &m_auth;
++    bool m_locked = false;
++    bool m_allowed = false;
++    bool m_sleeping = false;
++};
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/pamauthenticator.cpp kscreenlocker-6.8.4/greeter/pamauthenticator.cpp
+--- pristine/kscreenlocker-6.8.4/greeter/pamauthenticator.cpp	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/pamauthenticator.cpp	2026-12-23 22:14:48.342273094 +0100
+@@ -75,20 +75,14 @@
+ 
+ void PamAuthenticator::tryUnlock()
+ {
+-    // cancel() stops the worker, start a new one
++    if (m_unlocked || m_unavailable || m_busy || m_authenticateWatcher) {
++        return;
++    }
+     if (!m_workerProcess) {
+         startWorker();
+     }
+-
+-    m_unlocked = false;
+-
+-    // Not busy while waiting for a prompt response, but the authentication is still running
+-    if (m_busy || m_authenticateWatcher) {
+-        return;
+-    }
+-
+     if (!m_ready) {
+-        qCWarning(KSCREENLOCKER_GREET) << "Worker not ready yet, cannot authenticate.";
++        m_startPending = true;
+         return;
+     }
+ 
+@@ -97,18 +91,16 @@
+         return;
+     }
+ 
+-    if (m_unavailable) {
+-        qCDebug(KSCREENLOCKER_GREET) << "PAM service is not available. Cannot authenticate.";
+-        return;
+-    }
+-
+-    setBusy(true);
++    m_startPending = false;
+     auto watcher = new QDBusPendingCallWatcher(m_dbusWorker->Authenticate(), this);
+     m_authenticateWatcher = watcher;
+     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+         watcher->deleteLater();
+-        m_authenticateWatcher = nullptr;
+         setBusy(false);
++        if (m_authenticateWatcher != watcher) {
++            return;
++        }
++        m_authenticateWatcher = nullptr;
+ 
+         if (watcher->error().isValid()) {
+             qCWarning(KSCREENLOCKER_GREET) << "PAM worker failed to authenticate:" << watcher->error().message();
+@@ -118,6 +110,7 @@
+ 
+         decltype(m_dbusWorker->Authenticate()) reply = watcher->reply();
+         switch (reply.value()) {
++        case WorkerResult::Type::FingerprintTimeout:
+         case WorkerResult::Type::Failure: {
+             // Guard against particularly broken PAM services. For example when pam-u2f doesn't find a token because it is
+             // not plugged in it will fail the authentication, but it will do it so slowly that the timing checks in the
+@@ -135,6 +128,11 @@
+             }
+             m_lastFailed = now;
+ 
++            if (reply.value() == WorkerResult::Type::FingerprintTimeout && !m_unavailable) {
++                // Deliver after failed handlers, which may stop the session or select another method.
++                QMetaObject::invokeMethod(this, &PamAuthenticator::fingerprintTimedOut, Qt::QueuedConnection);
++            }
++
+             Q_EMIT failed();
+             return;
+         }
+@@ -150,6 +148,7 @@
+ 
+         qWarning() << "Unexpected authentication result" << reply.value();
+     });
++    setBusy(true);
+ }
+ 
+ void PamAuthenticator::respond(const QByteArray &response)
+@@ -163,8 +162,23 @@
+     }
+ }
+ 
++void PamAuthenticator::resetUnavailableAfterSleep()
++{
++    // A true OS sleep/resume establishes a new device epoch. Do not weaken
++    // the matcher or clear throttling for ordinary password/fingerprint misses.
++    if (!m_unavailable) {
++        return;
++    }
++    m_unavailable = false;
++    m_failedCount = 0;
++    Q_EMIT availableChanged();
++}
++
+ void PamAuthenticator::cancel()
+ {
++    m_startPending = false;
++    m_unlocked = false;
++    m_pendingPrompt = {};
+     m_prompt.clear();
+     m_promptForSecret.clear();
+     m_infoMessage.clear();
+@@ -241,6 +255,9 @@
+     Q_ASSERT(!m_ready); // only one ping ever. thank you!
+     m_ready = true;
+     Q_EMIT readyChanged();
++    if (m_startPending && m_ready) {
++        tryUnlock();
++    }
+ }
+ 
+ QString PamAuthenticator::Prompt(const QString &msg)
+@@ -310,6 +327,7 @@
+         m_workerProcess = nullptr;
+     }
+     if (m_server) {
++        m_server->disconnect(this);
+         m_server->deleteLater();
+         m_server = nullptr;
+     }
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/pamauthenticator.h kscreenlocker-6.8.4/greeter/pamauthenticator.h
+--- pristine/kscreenlocker-6.8.4/greeter/pamauthenticator.h	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/pamauthenticator.h	2026-12-23 22:14:48.342501096 +0100
+@@ -93,6 +93,9 @@
+ 
+     void setInPasswordDelay(bool timeout);
+ 
++    // Internal C++ API; never expose the availability reset as a QML-invokable slot.
++    void resetUnavailableAfterSleep();
++
+ Q_SIGNALS:
+     void readyChanged();
+     void busyChanged();
+@@ -102,6 +105,7 @@
+     void errorMessage(const QString &msg);
+     void succeeded();
+     void failed();
++    void fingerprintTimedOut();
+     void availableChanged();
+     void loginFailedDelayStarted(const uint uSecDelay);
+     void inPasswordDelayChanged();
+@@ -132,6 +136,7 @@
+     QString m_infoMessage;
+     QString m_service;
+     bool m_ready = false;
++    bool m_startPending = false;
+     bool m_busy = false;
+     bool m_unlocked = false;
+     bool m_unavailable = false;
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/pamauthenticators.cpp kscreenlocker-6.8.4/greeter/pamauthenticators.cpp
+--- pristine/kscreenlocker-6.8.4/greeter/pamauthenticators.cpp	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/pamauthenticators.cpp	2026-12-23 22:14:48.341208083 +0100
+@@ -81,7 +81,7 @@
+ 
+ void PamAuthenticators::startAuthenticating()
+ {
+-    if (d->graceLocked) {
++    if (d->graceLocked || !d->locked) {
+         return;
+     }
+ 
+@@ -96,6 +96,19 @@
+     setState(AuthenticatorsState::Authenticating);
+ }
+ 
++void PamAuthenticators::resumeFingerprintAfterSleep()
++{
++    // A greeter can remain alive while the kernel is suspended; stale
++    // fingerprint PAM workers must not block the next placement.
++    if (!d->locked || d->graceLocked || m_authenticator != Authenticator::Regular || !d->m_fingerprintAuthenticator) {
++        return;
++    }
++    auto *reader = d->m_fingerprintAuthenticator.get();
++    reader->cancel();
++    reader->resetUnavailableAfterSleep();
++    reader->tryUnlock();
++}
++
+ void PamAuthenticators::stopAuthenticating()
+ {
+     qCDebug(KSCREENLOCKER_GREET) << "PamAuthenticators: stopping authenticators";
+@@ -150,10 +163,20 @@
+         }
+ 
+         d->m_fingerprintAuthenticator = std::make_unique<PamAuthenticator>(KSCREENLOCKER_PAM_FINGERPRINT_SERVICE, m_loginName, PamAuthenticator::Fingerprint);
++        connect(d->m_fingerprintAuthenticator.get(), &PamAuthenticator::fingerprintTimedOut, this, [this] {
++            // Continue only the implicit reader. Password and explicit methods keep their normal retry policy.
++            if (m_authenticator == Authenticator::Regular && d->locked && !d->graceLocked && d->state == AuthenticatorsState::Authenticating
++                && d->m_fingerprintAuthenticator->isAvailable()) {
++                d->m_fingerprintAuthenticator->tryUnlock();
++            }
++        });
+         connect(d->m_fingerprintAuthenticator.get(), &PamAuthenticator::succeeded, this, [this] {
+             qCDebug(KSCREENLOCKER_GREET) << "PamAuthenticators: Success from non-interactive authenticator" << qUtf8Printable(d->m_fingerprintAuthenticator->service());
+             saveAuthenticatorType(m_authenticator);
+             d->locked = false;
++            if (d->m_activeAuthenticator) {
++                d->m_activeAuthenticator->cancel();
++            }
+             Q_EMIT succeeded();
+         });
+         connect(d->m_fingerprintAuthenticator.get(), &PamAuthenticator::availableChanged, this, [this] {
+@@ -215,6 +238,9 @@
+         qCDebug(KSCREENLOCKER_GREET) << "PamAuthenticators: Success from interactive authenticator" << qUtf8Printable(authenticator->service());
+         saveAuthenticatorType(m_authenticator);
+         d->locked = false;
++        if (d->m_fingerprintAuthenticator) {
++            d->m_fingerprintAuthenticator->cancel();
++        }
+         Q_EMIT succeeded();
+     });
+     connect(authenticator, &PamAuthenticator::availableChanged, this, [this, authenticator] {
+@@ -264,12 +290,8 @@
+         Q_EMIT errorMessageChanged();
+     });
+ 
+-    d->graceLocked = false;
+-    // graceLock has no signal
+     d->hadPrompt = false;
+     Q_EMIT hadPromptChanged();
+-    d->state = AuthenticatorsState::Idle;
+-    Q_EMIT stateChanged();
+ 
+     Q_EMIT promptChanged();
+     Q_EMIT promptForSecretChanged();
+@@ -277,7 +299,10 @@
+     Q_EMIT errorMessageChanged();
+     Q_EMIT busyChanged();
+ 
+-    startAuthenticating();
++    // Worker creation is queued. Only resume a request that is still current.
++    if (d->state == AuthenticatorsState::Authenticating) {
++        startAuthenticating();
++    }
+ }
+ 
+ // these properties are delegated to interactive authenticator
+@@ -334,7 +359,16 @@
+ 
+ void PamAuthenticators::setGraceLocked(bool b)
+ {
++    if (d->graceLocked == b) {
++        return;
++    }
+     d->graceLocked = b;
++    if (b) {
++        // An implicit reader can still be active after an interactive failure set the aggregate idle.
++        d->locked = true;
++
++        stopAuthenticating();
++    }
+ }
+ 
+ bool PamAuthenticators::hadPrompt() const
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/pamauthenticators.h kscreenlocker-6.8.4/greeter/pamauthenticators.h
+--- pristine/kscreenlocker-6.8.4/greeter/pamauthenticators.h	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/pamauthenticators.h	2026-12-23 22:14:48.341887901 +0100
+@@ -69,6 +69,8 @@
+     Q_SIGNAL void stateChanged();
+     Q_INVOKABLE void startAuthenticating();
+     Q_INVOKABLE void stopAuthenticating();
++    // login1 wake event: restart only implicit fingerprint PAM; leave password alone.
++    void resumeFingerprintAfterSleep();
+ 
+     // these properties delegate to the interactive authenticator
+     bool isBusy() const;
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/worker/main.cpp kscreenlocker-6.8.4/greeter/worker/main.cpp
+--- pristine/kscreenlocker-6.8.4/greeter/worker/main.cpp	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/worker/main.cpp	2026-12-23 22:05:44.409227360 +0100
+@@ -329,7 +329,7 @@
+             m_available = false;
+             return WorkerResult::Type::Unavailable;
+         }
+-        return WorkerResult::Type::Failure;
++        return WorkerResult::Type::FingerprintTimeout;
+     }
+ 
+     if (rc == PAM_AUTHINFO_UNAVAIL || rc == PAM_MODULE_UNKNOWN) {
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' '--exclude=.clang-format' pristine/kscreenlocker-6.8.4/greeter/worker/result.h kscreenlocker-6.8.4/greeter/worker/result.h
+--- pristine/kscreenlocker-6.8.4/greeter/worker/result.h	2026-12-01 08:42:40.000000000 +0100
++++ kscreenlocker-6.8.4/greeter/worker/result.h	2026-12-23 22:05:44.409813937 +0100
+@@ -10,5 +10,6 @@
+     Failure = 0,
+     Success = 1,
+     Unavailable = 2,
++    FingerprintTimeout = 3,
+ };
+ } // namespace WorkerResult
